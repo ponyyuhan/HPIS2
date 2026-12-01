@@ -1,0 +1,26 @@
+{
+ "provider": "vast.ai",
+ "purpose": "acceptance reruns on the demo's own data after it grew (photos 1,010; watch 30,571; car 28,583)",
+ "image": "python:3.12-slim-bookworm",
+ "cpu": "AMD EPYC 7402 24-Core Processor",
+ "cpu_effective_for_container": 12.0,
+ "machine_id": 147602,
+ "geolocation": "Texas, US",
+ "disk_gb": 40.0,
+ "dph_total_usd": 0.0815,
+ "instances": [
+  {
+   "id": 63490278,
+   "note": "login shell attached tmux, so commands could not run; destroyed after a few minutes, nothing ran on it"
+  },
+  {
+   "id": 63490611,
+   "note": "the run (onstart: touch /root/.no_auto_tmux)",
+   "started_utc": "2026-12-01T11:06:15+00:00",
+   "destroyed_utc": "2026-12-01T11:43:05+00:00",
+   "hours": 0.614
+  }
+ ],
+ "estimated_cost_usd": 0.066,
+ "instances_on_account_after_destroy": []
+}

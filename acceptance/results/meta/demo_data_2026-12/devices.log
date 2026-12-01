@@ -1,0 +1,26 @@
+ingest 59620 rows into 4 tenants
+  ingest 128/59620
+  ingest 12928/59620
+  ingest 25728/59620
+  ingest 38528/59620
+  ingest 51328/59620
+round 1/4 done in 70.4s
+round 2/4 done in 70.5s
+round 3/4 done in 69.6s
+round 4/4 done in 70.7s
+  io 1/4
+  io 2/4
+  io 3/4
+  io 4/4
+
+devices-60164x512  rows=59620 dims=512  AMD EPYC 7402 24-Core Processor
+sse_exact      plain 2.599 ms  cipher 2.672 ms  +2.80% [+2.28, +3.73]  p95 +2.56%  命中结果与明文一致 100%（2048/2048）
+sse_keyword    plain 2.746 ms  cipher 2.858 ms  +4.08% [+3.91, +4.24]  p95 +3.46%  命中结果与明文一致 100%（2048/2048）
+vec_tee        plain 12.925 ms  cipher 12.960 ms  +0.27% [+0.16, +0.38]  p95 +0.36%  Top-10 与明文逐条同序一致 100.00%
+vec_ppe        plain 12.797 ms  cipher 13.118 ms  +2.51% [+2.31, +2.71]  p95 +2.54%  Recall@10 82.73%
+vec_ppe_rerank plain 12.786 ms  cipher 14.266 ms  +11.58% [+11.35, +11.82]  p95 +12.93%  Top-10 与明文逐条同序 96.78%，Recall@10 99.55%
+three_arm      ppe_vs_plaintext_fp64_recheck: +1.47% [+1.32, +1.62]
+three_arm      ppe_vs_plaintext: +2.40% [+2.26, +2.54]
+three_arm      plaintext_vs_plaintext_fp64_recheck: -0.91% [-1.05, -0.77]
+io: 1.0 whole-AID 134869410 B/query vs 2.0 field 2262 B, vector 22619 B
+wrote /root/out/linux_x86_devices

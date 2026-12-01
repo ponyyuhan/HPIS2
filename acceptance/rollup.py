@@ -1,6 +1,6 @@
 """Build acceptance/results/summary.json (read by the demo dashboard) from per-run summaries.
 
-python -m acceptance.rollup [--main DIR] [--scale DIR] [--business DIR] [--warm DIR]
+python -m acceptance.rollup [--main DIR] [--scale DIR] [--business DIR] [--warm DIR] [--devices DIR] [--alldata DIR]
                             [--replicate DIR] [--secondary DIR] [--earlier DIR ...] [--out FILE]
 Run directories are acceptance/results/<run-name>/ written by acceptance.run.
 """
@@ -72,6 +72,10 @@ def dataset_name(run):
     ds = run["dataset"]
     if ds.get("format") == "raw float32 matrix" and "business" in ds["name"]:
         return "真实业务邮件向量（bge-small-zh-v1.5）"
+    if ds.get("format") == "raw float32 matrix" and "devices" in ds["name"]:
+        return "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）"
+    if ds.get("format") == "raw float32 matrix" and "alldata" in ds["name"]:
+        return "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）"
     return ds["name"]
 
 
@@ -245,10 +249,13 @@ def build(args):
     if not main:
         raise SystemExit(f"missing main run: {args.main}")
     scale, rep, sec, biz, warm = (load(p) for p in (args.scale, args.replicate, args.secondary, args.business, args.warm))
+    dev, alld = load(args.devices), load(args.alldata)  # the demo's own data after it grew (photos 1000+, watch and car x10)
     earlier = [(Path(p).name, load(p)) for p in args.earlier if load(p)]
     checks = (
         ("scale", scale, "10 万条"),
         ("business_vectors", biz, "业务邮件向量"),
+        ("device_vectors", dev, "演示设备数据"),
+        ("all_vectors", alld, "全部演示数据"),
         ("warm_cache", warm, "缓存热口径"),
         ("replicate", rep, "另一批查询"),
         ("secondary_platform", sec, None),
@@ -272,7 +279,7 @@ def build(args):
         if extra:
             item["desc_zh"] += " 复核：" + "，".join(extra) + "。"
         scenarios.append(item)
-    linux_checks = ("scale", "replicate", "business_vectors", "warm_cache")
+    linux_checks = ("scale", "replicate", "business_vectors", "device_vectors", "all_vectors", "warm_cache")
 
     def worst_of(s):
         return max([s["overhead_pct"]] + [s[k]["overhead_pct"] for k in linux_checks if k in s])
@@ -326,6 +333,7 @@ def build(args):
         "runs": {
             name: str(Path(path).resolve().relative_to(HERE.parent)) if path and load(path) else None
             for name, path in (("main", args.main), ("scale", args.scale), ("business_vectors", args.business),
+                               ("device_vectors", args.devices), ("all_vectors", args.alldata),
                                ("warm_cache", args.warm), ("replicate", args.replicate),
                                ("secondary_platform", args.secondary))
         },
@@ -369,6 +377,8 @@ def main():
     p.add_argument("--secondary", default=RESULTS / "macos_arm64_glove20k")
     p.add_argument("--business", default=RESULTS / "linux_x86_business")
     p.add_argument("--warm", default=RESULTS / "linux_x86_glove20k_warm")
+    p.add_argument("--devices", default=RESULTS / "linux_x86_devices", help="the demo's device vectors (photo, watch, car)")
+    p.add_argument("--alldata", default=RESULTS / "linux_x86_alldata", help="all demo vectors (mail + devices)")
     p.add_argument(
         "--earlier", nargs="*",
         default=[RESULTS / "superseded_linux_x86_glove20k_v0", RESULTS / "linux_x86_glove20k_pre_rerank"],

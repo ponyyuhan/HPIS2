@@ -1,0 +1,995 @@
+{
+ "schema": "hpis2-acceptance-run/1",
+ "started_utc": "2026-12-01T11:16:19+00:00",
+ "wall_s": 444.0,
+ "command": "python -m acceptance.run --dataset /root/data/devices-60164x512.f32 --dim 512 --rows 59620 --queries 512 --rounds 4 --appendix three_arm --io-queries 4 --platform-label Linux x86_64 (vast.ai container) --out /root/out/linux_x86_devices",
+ "platform_label": "Linux x86_64 (vast.ai container)",
+ "requirement": "ciphertext end-to-end latency < 1.10 x plaintext (SR 2.2.4)",
+ "parameters": {
+  "rows": 59620,
+  "queries": 512,
+  "query_start": 0,
+  "rounds": 4,
+  "warmup_pairs_per_block": 32,
+  "k": 10,
+  "run_length": 1,
+  "rerank_k": 40,
+  "rerank_extra_k": 20,
+  "beta": 0.25,
+  "extra_betas": [],
+  "body_bytes": 128,
+  "seed": 20261120,
+  "io_queries": 4,
+  "scenarios": [
+   "sse_exact",
+   "sse_keyword",
+   "vec_tee",
+   "vec_ppe",
+   "vec_ppe_rerank",
+   "three_arm"
+  ]
+ },
+ "dataset": {
+  "file": "devices-60164x512.f32",
+  "sha256": "fb3a049ef2d0e36abf1734301e5dc071f426d097a6a65ec2163145012ece3e7a",
+  "bytes": 123215872,
+  "format": "raw float32 matrix",
+  "name": "devices-60164x512",
+  "file_shape": [
+   60164,
+   512
+  ],
+  "distance": "cosine",
+  "selection": "rows[0:59620] inserted; held-out rows[59620:60132] queried",
+  "rows": 59620,
+  "dims": 512,
+  "queries": 512,
+  "warmups": 32
+ },
+ "environment": {
+  "os": "Linux-6.8.0-136-generic-x86_64-with-glibc2.36",
+  "kernel": "6.8.0-136-generic",
+  "architecture": "x86_64",
+  "python": "3.12.16",
+  "cpu_count": 48,
+  "cpus_allowed": 48,
+  "cpu": "AMD EPYC 7402 24-Core Processor",
+  "cpu_flags": [
+   "aes",
+   "avx2",
+   "fma",
+   "sha_ni"
+  ],
+  "distribution": "Debian GNU/Linux 12 (bookworm)",
+  "memory": "131753512 kB",
+  "cgroup_cpu_max": "1152000 100000",
+  "virtualization": "docker",
+  "packages": {
+   "numpy": "2.5.5",
+   "aiohttp": "3.14.5",
+   "cryptography": "50.0.2",
+   "PyNaCl": "1.6.2",
+   "msgpack": "1.2.4",
+   "h5py": "3.16.0",
+   "threadpoolctl": "3.8.0"
+  },
+  "openssl": "OpenSSL 3.0.22 25 Aug 2026",
+  "blas": [
+   {
+    "internal_api": "openblas",
+    "version": "0.3.34.237.2",
+    "num_threads": 1,
+    "architecture": "Haswell"
+   }
+  ]
+ },
+ "pinning": null,
+ "code": {
+  "hpis": {
+   "sha256": "b4b8d28f9a2b81251fe6c394a66bda3d76c0a2b9cfbabf9e3bc8862ee1053ec2",
+   "files": 22
+  },
+  "acceptance": {
+   "sha256": "8f5ced8ee8f848f85862d7b938853d8c02baa8fc14688c629aa63835eb5c79e1",
+   "files": 14
+  }
+ },
+ "method": {
+  "topology": "SDK client, HPIC and HPIS as three processes on one host; two loopback TLS 1.3 hops (HPIC->HPIS mutual TLS); all tenants in one HPIS process / one SQLite file; one shared persistent client connection; concurrency 1",
+  "timing": "SDK entry with the raw query -> SDK returns decoded plaintext records; result checks and FP64 reference outside the timer",
+  "design": "per round: scenario blocks in random order; per block: warm-up, then every query once in random order, grouped into runs of 1 query; within a run each arm issues the run's queries back to back and every arm order (AB/BA, or all 6 for three arms) occurs once per consecutive group of runs; no two arms share a tenant; client cyclic GC frozen between blocks and paused within a block (servers unchanged)",
+  "vector_kernel": "FP32 GEMV (data @ q, single-thread BLAS) + np.partition top-K + (score, id) stable tie-break via hpis.codec.nearest; PPE adds RAP norm projection",
+  "ppe_rerank": "HPIS: production PPE fast search for Top-40 (bodies stay AES-GCM); HPIC: decrypts them with the DEK it already holds, re-ranks with the same FP32 kernel on the normalized vector stored inside each body (holder-signed grant field scan={kind: rerank, q, k}, applied by make_hpic_app's post-decryption filter hook); returns Top-k",
+  "blas_threads": 1,
+  "storage": "one SQLite file for all tenants, memory-mapped with a 256 MiB page cache (PRAGMA mmap_size=2147418112; PRAGMA cache_size=-262144), identical for both arms",
+  "record": "field ref=item-<id>, keyword g<id//10>, vector, ~128 B UTF-8 memo text; the SDK also stores the raw vector inside the body",
+  "oracle": "exhaustive FP64 cosine on the stored unit FP32 vectors, ties by id (1.4s, untimed)"
+ },
+ "setup": {
+  "ingest_s": {
+   "plain": 30.1721041216515,
+   "plain_b": 31.24255428975448,
+   "ppe": 43.70573180052452,
+   "tee": 33.85094488109462
+  },
+  "cold": {
+   "plain": {
+    "first_vector_us": 363537.023
+   },
+   "plain_b": {
+    "first_vector_us": 300170.22
+   },
+   "ppe": {
+    "first_vector_us": 296938.058
+   },
+   "tee": {
+    "first_vector_us": 533329.769
+   }
+  },
+  "stored_bytes": {
+   "plain": {
+    "records": 59620,
+    "body_bytes": 133200050,
+    "vector_index_bytes": 122101760,
+    "vector_original_bytes": 122101760,
+    "postings": 676490,
+    "posting_tag_bytes": 9150350
+   },
+   "plain_b": {
+    "records": 59620,
+    "body_bytes": 133200050,
+    "vector_index_bytes": 122101760,
+    "vector_original_bytes": 122101760,
+    "postings": 676490,
+    "posting_tag_bytes": 9150350
+   },
+   "ppe": {
+    "records": 59620,
+    "body_bytes": 134869410,
+    "vector_index_bytes": 122101760,
+    "vector_original_bytes": 123771120,
+    "postings": 676490,
+    "posting_tag_bytes": 21647680
+   },
+   "tee": {
+    "records": 59620,
+    "body_bytes": 134869410,
+    "vector_index_bytes": 0,
+    "vector_original_bytes": 123771120,
+    "postings": 676490,
+    "posting_tag_bytes": 21647680
+   }
+  }
+ },
+ "scenarios": {
+  "sse_exact": {
+   "name_zh": "精确字段 SSE（命中 1 条）",
+   "section": "main",
+   "kind": "field",
+   "arms": {
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 2598.690685546875,
+      "p50": 2784.2780000000002,
+      "p95": 3064.5543,
+      "p99": 3109.07882
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 97.20129052734376,
+      "hpis_sqlite_body_read": 53.225918457031256,
+      "hpic_decrypt_unpack": 7.533714355468749,
+      "client_and_transport_rest": 2493.9556806640626
+     },
+     "body_rows_per_query": 1.0,
+     "body_bytes_per_query": 2234.12939453125
+    },
+    "sse_cipher": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 2671.5673364257814,
+      "p50": 2854.9045,
+      "p95": 3142.93685,
+      "p99": 3191.6504
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 98.27412353515625,
+      "hpis_sqlite_body_read": 52.488642578124995,
+      "hpic_decrypt_unpack": 35.2855341796875,
+      "client_and_transport_rest": 2538.0076787109374
+     },
+     "body_rows_per_query": 1.0,
+     "body_bytes_per_query": 2262.12939453125
+    }
+   },
+   "comparisons": {
+    "sse_cipher_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 2598.690685546875,
+     "other_mean_us": 2671.5673364257814,
+     "overhead_pct": {
+      "mean": 2.8043603374662496,
+      "p50": 2.536618110691524,
+      "p95": 2.557714510067588
+     },
+     "ci95_pct": {
+      "mean": [
+       2.276041869171283,
+       3.7301602853006632
+      ],
+      "p50": [
+       2.1587006671947244,
+       2.734169008613279
+      ],
+      "p95": [
+       2.359096469762827,
+       2.7806790660338714
+      ]
+     },
+     "delta_mean_us": 72.87665087890628,
+     "delta_mean_us_ci95": [
+      58.626518957519615,
+      97.32893833007819
+     ],
+     "per_round_overhead_pct": [
+      2.4870200295455946,
+      3.976592925286959,
+      2.548217122429497,
+      2.178442011913284
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "sse_cipher": {
+     "tenant": "ppe",
+     "kernel": "unified",
+     "refine": false
+    }
+   },
+   "headline": {
+    "plaintext_mean_ms": 2.598690685546875,
+    "cipher_mean_ms": 2.6715673364257815,
+    "overhead_pct": 2.8043603374662496,
+    "ci95": [
+     2.276041869171283,
+     3.7301602853006632
+    ],
+    "p95_overhead_pct": 2.557714510067588,
+    "p95_ci95": [
+     2.359096469762827,
+     2.7806790660338714
+    ],
+    "delta_us": 72.87665087890628,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 2234.12939453125,
+     "cipher": 2262.12939453125
+    },
+    "below_10pct": true,
+    "ci_upper_below_10pct": true
+   }
+  },
+  "sse_keyword": {
+   "name_zh": "关键词 SSE（命中 10 条）",
+   "section": "main",
+   "kind": "word",
+   "arms": {
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 2745.5586596679686,
+      "p50": 2999.5625,
+      "p95": 3449.2461,
+      "p99": 3656.87046
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 256.99427734375,
+      "hpis_sqlite_body_read": 205.67972705078125,
+      "hpic_decrypt_unpack": 37.981705078125,
+      "client_and_transport_rest": 2450.5826772460937
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.751953125
+    },
+    "sse_cipher": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 2857.6600927734376,
+      "p50": 3120.7065000000002,
+      "p95": 3568.73765,
+      "p99": 3801.39887
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 254.7849326171875,
+      "hpis_sqlite_body_read": 201.61727978515626,
+      "hpic_decrypt_unpack": 120.374890625,
+      "client_and_transport_rest": 2482.50026953125
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22621.751953125
+    }
+   },
+   "comparisons": {
+    "sse_cipher_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 2745.5586596679686,
+     "other_mean_us": 2857.6600927734376,
+     "overhead_pct": {
+      "mean": 4.083009944468863,
+      "p50": 4.038722313670751,
+      "p95": 3.4642802089418945
+     },
+     "ci95_pct": {
+      "mean": [
+       3.9080297285812753,
+       4.236328478487615
+      ],
+      "p50": [
+       3.969383919208417,
+       4.123786678383781
+      ],
+      "p95": [
+       3.152976664659848,
+       3.793057122798668
+      ]
+     },
+     "delta_mean_us": 112.10143310546891,
+     "delta_mean_us_ci95": [
+      106.72851145019565,
+      116.83544368896496
+     ],
+     "per_round_overhead_pct": [
+      4.870305980898126,
+      4.322660290704428,
+      3.657691541591257,
+      3.7569470115628834
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "sse_cipher": {
+     "tenant": "ppe",
+     "kernel": "unified",
+     "refine": false
+    }
+   },
+   "headline": {
+    "plaintext_mean_ms": 2.7455586596679686,
+    "cipher_mean_ms": 2.8576600927734375,
+    "overhead_pct": 4.083009944468863,
+    "ci95": [
+     3.9080297285812753,
+     4.236328478487615
+    ],
+    "p95_overhead_pct": 3.4642802089418945,
+    "p95_ci95": [
+     3.152976664659848,
+     3.793057122798668
+    ],
+    "delta_us": 112.10143310546891,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 22341.751953125,
+     "cipher": 22621.751953125
+    },
+    "below_10pct": true,
+    "ci_upper_below_10pct": true
+   }
+  },
+  "vec_tee": {
+   "name_zh": "向量 Top-10·软硬协同精确（TEE）",
+   "section": "main",
+   "kind": "vector",
+   "arms": {
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12924.793091796875,
+      "p50": 12969.914,
+      "p95": 13552.23345,
+      "p99": 14447.6282
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9972.561775878907,
+      "hpis_sqlite_body_read": 361.2343530273438,
+      "hpic_decrypt_unpack": 41.61761767578125,
+      "client_and_transport_rest": 2910.613698242187
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 0.99609375,
+     "ordered_equal_plaintext_arm": 1.0,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    },
+    "tee": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12960.137143554686,
+      "p50": 13000.61,
+      "p95": 13601.536699999999,
+      "p99": 14235.186479999997
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9901.839960449219,
+      "hpis_sqlite_body_read": 362.6979125976562,
+      "hpic_decrypt_unpack": 136.94218896484375,
+      "client_and_transport_rest": 2921.3549941406236
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22621.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 0.99609375,
+     "ordered_equal_plaintext_arm": 1.0,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    }
+   },
+   "comparisons": {
+    "tee_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 12924.793091796875,
+     "other_mean_us": 12960.137143554686,
+     "overhead_pct": {
+      "mean": 0.2734593235403038,
+      "p50": 0.23667080598992474,
+      "p95": 0.36380165809495324
+     },
+     "ci95_pct": {
+      "mean": [
+       0.16310293185405556,
+       0.37701952694740026
+      ],
+      "p50": [
+       0.12569983343301616,
+       0.35929044761527584
+      ],
+      "p95": [
+       0.09576198381712421,
+       0.5095806649821472
+      ]
+     },
+     "delta_mean_us": 35.34405175781103,
+     "delta_mean_us_ci95": [
+      21.070387939452395,
+      48.623366369629416
+     ],
+     "per_round_overhead_pct": [
+      0.10928093349926726,
+      0.0804756067476653,
+      0.530712396638533,
+      0.38265278313207585
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "tee": {
+     "tenant": "tee",
+     "kernel": "unified",
+     "refine": false
+    }
+   },
+   "headline": {
+    "plaintext_mean_ms": 12.924793091796875,
+    "cipher_mean_ms": 12.960137143554686,
+    "overhead_pct": 0.2734593235403038,
+    "ci95": [
+     0.16310293185405556,
+     0.37701952694740026
+    ],
+    "p95_overhead_pct": 0.36380165809495324,
+    "p95_ci95": [
+     0.09576198381712421,
+     0.5095806649821472
+    ],
+    "delta_us": 35.34405175781103,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序一致 100.00%",
+    "body_bytes": {
+     "plaintext": 22341.28125,
+     "cipher": 22621.28125
+    },
+    "below_10pct": true,
+    "ci_upper_below_10pct": true
+   }
+  },
+  "vec_ppe": {
+   "name_zh": "向量 Top-10·纯密码学 PPE（快速）",
+   "section": "main",
+   "kind": "vector",
+   "arms": {
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12797.217528808593,
+      "p50": 12855.2265,
+      "p95": 13540.50015,
+      "p99": 13760.580259999999
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9785.420635742188,
+      "hpis_sqlite_body_read": 352.2404541015625,
+      "hpic_decrypt_unpack": 41.471928222656246,
+      "client_and_transport_rest": 2970.3249648437486
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 0.99609375,
+     "ordered_equal_plaintext_arm": 1.0,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    },
+    "ppe": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 13117.942588867189,
+      "p50": 13215.6435,
+      "p95": 13884.01795,
+      "p99": 15448.22051
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9829.886086914063,
+      "hpis_sqlite_body_read": 346.51399169921876,
+      "hpic_decrypt_unpack": 136.6370556640625,
+      "client_and_transport_rest": 3151.419446289063
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22621.27685546875,
+     "recall_at_k_vs_fp64_truth": 0.82734375,
+     "ordered_equal_fp64_truth": 0.00732421875,
+     "ordered_equal_plaintext_arm": 0.00732421875,
+     "recall_at_k_vs_plaintext_arm": 0.82734375
+    }
+   },
+   "comparisons": {
+    "ppe_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 12797.217528808593,
+     "other_mean_us": 13117.942588867189,
+     "overhead_pct": {
+      "mean": 2.506209332900622,
+      "p50": 2.803661219038034,
+      "p95": 2.5369653719918173
+     },
+     "ci95_pct": {
+      "mean": [
+       2.3073030726877612,
+       2.706944812304788
+      ],
+      "p50": [
+       2.3322707398291165,
+       3.1752864512417873
+      ],
+      "p95": [
+       2.1716389755937677,
+       3.041743386417674
+      ]
+     },
+     "delta_mean_us": 320.7250600585958,
+     "delta_mean_us_ci95": [
+      295.10684232177647,
+      346.7769255981466
+     ],
+     "per_round_overhead_pct": [
+      2.060120022474976,
+      2.2445909222524207,
+      3.0851529501743524,
+      2.6775719873033177
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "ppe": {
+     "tenant": "ppe",
+     "kernel": "unified",
+     "refine": false
+    }
+   },
+   "headline": {
+    "plaintext_mean_ms": 12.797217528808593,
+    "cipher_mean_ms": 13.117942588867189,
+    "overhead_pct": 2.506209332900622,
+    "ci95": [
+     2.3073030726877612,
+     2.706944812304788
+    ],
+    "p95_overhead_pct": 2.5369653719918173,
+    "p95_ci95": [
+     2.1716389755937677,
+     3.041743386417674
+    ],
+    "delta_us": 320.7250600585958,
+    "pairs": 2048,
+    "correctness": "Recall@10 82.73%",
+    "body_bytes": {
+     "plaintext": 22341.28125,
+     "cipher": 22621.27685546875
+    },
+    "below_10pct": true,
+    "ci_upper_below_10pct": true
+   }
+  },
+  "vec_ppe_rerank": {
+   "name_zh": "向量 Top-10·纯密码学 PPE 粗排 40 + HPIC 精排",
+   "section": "main",
+   "kind": "vector",
+   "arms": {
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12785.830085449219,
+      "p50": 12745.567500000001,
+      "p95": 13508.288249999998,
+      "p99": 14183.71344
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9849.277306152344,
+      "hpis_sqlite_body_read": 353.0202563476563,
+      "hpic_decrypt_unpack": 43.784552246093746,
+      "client_and_transport_rest": 2892.768227050781
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 0.99609375,
+     "ordered_equal_plaintext_arm": 1.0,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    },
+    "ppe_rerank": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 14266.25862060547,
+      "p50": 14184.968499999999,
+      "p95": 15254.624399999999,
+      "p99": 16834.15206
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 10381.587474121094,
+      "hpis_sqlite_body_read": 870.4665561523437,
+      "hpic_decrypt_unpack": 575.1689560546874,
+      "client_and_transport_rest": 3309.502190429688
+     },
+     "body_rows_per_query": 40.0,
+     "body_bytes_per_query": 90485.83154296875,
+     "recall_at_k_vs_fp64_truth": 0.9954589843749999,
+     "ordered_equal_fp64_truth": 0.96435546875,
+     "ordered_equal_plaintext_arm": 0.9677734375,
+     "recall_at_k_vs_plaintext_arm": 0.9954589843749999
+    }
+   },
+   "comparisons": {
+    "ppe_rerank_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 12785.830085449219,
+     "other_mean_us": 14266.25862060547,
+     "overhead_pct": {
+      "mean": 11.5786657984845,
+      "p50": 11.29334570626217,
+      "p95": 12.92788632934303
+     },
+     "ci95_pct": {
+      "mean": [
+       11.354454140988537,
+       11.8193887870992
+      ],
+      "p50": [
+       10.680827369260115,
+       12.242350070309458
+      ],
+      "p95": [
+       11.922823906171054,
+       13.849530504285745
+      ]
+     },
+     "delta_mean_us": 1480.4285351562503,
+     "delta_mean_us_ci95": [
+      1448.8461914428706,
+      1513.4047467895523
+     ],
+     "per_round_overhead_pct": [
+      10.834252957322853,
+      11.379525036405402,
+      11.98243897143081,
+      12.131199880333
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "ppe_rerank": {
+     "tenant": "ppe",
+     "kernel": "unified",
+     "refine": false
+    }
+   },
+   "headline": {
+    "plaintext_mean_ms": 12.785830085449218,
+    "cipher_mean_ms": 14.26625862060547,
+    "overhead_pct": 11.5786657984845,
+    "ci95": [
+     11.354454140988537,
+     11.8193887870992
+    ],
+    "p95_overhead_pct": 12.92788632934303,
+    "p95_ci95": [
+     11.922823906171054,
+     13.849530504285745
+    ],
+    "delta_us": 1480.4285351562503,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序 96.78%，Recall@10 99.55%",
+    "body_bytes": {
+     "plaintext": 22341.28125,
+     "cipher": 90485.83154296875
+    },
+    "below_10pct": false,
+    "ci_upper_below_10pct": false
+   }
+  },
+  "three_arm": {
+   "name_zh": "旧口径对照：明文FP64复核 / 明文同核 / PPE",
+   "section": "appendix",
+   "kind": "vector",
+   "arms": {
+    "plaintext_fp64_recheck": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12836.856244140625,
+      "p50": 12744.964,
+      "p95": 13635.286049999999,
+      "p99": 14191.45501
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9865.264229003906,
+      "hpis_sqlite_body_read": 348.0508271484375,
+      "hpic_decrypt_unpack": 43.23200390625,
+      "client_and_transport_rest": 2928.360011230469
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 1.0,
+     "ordered_equal_plaintext_arm": 1.0,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    },
+    "plaintext": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 12720.20129248047,
+      "p50": 12625.151,
+      "p95": 13529.9751,
+      "p99": 14035.64208
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9751.744330078125,
+      "hpis_sqlite_body_read": 350.79766748046876,
+      "hpic_decrypt_unpack": 43.1760380859375,
+      "client_and_transport_rest": 2925.280924316407
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22341.28125,
+     "recall_at_k_vs_fp64_truth": 1.0,
+     "ordered_equal_fp64_truth": 0.99609375,
+     "ordered_equal_plaintext_arm": 0.99609375,
+     "recall_at_k_vs_plaintext_arm": 1.0
+    },
+    "ppe": {
+     "latency_us": {
+      "n": 2048,
+      "mean": 13025.393612304688,
+      "p50": 12911.2765,
+      "p95": 13988.42235,
+      "p99": 15317.979319999999
+     },
+     "phases_mean_us": {
+      "hpis_search_total": 9782.186280273438,
+      "hpis_sqlite_body_read": 350.5209321289062,
+      "hpic_decrypt_unpack": 143.38666943359374,
+      "client_and_transport_rest": 3099.8206625976563
+     },
+     "body_rows_per_query": 10.0,
+     "body_bytes_per_query": 22621.2705078125,
+     "recall_at_k_vs_fp64_truth": 0.8238769531250001,
+     "ordered_equal_fp64_truth": 0.00390625,
+     "ordered_equal_plaintext_arm": 0.00390625,
+     "recall_at_k_vs_plaintext_arm": 0.8238769531250001
+    }
+   },
+   "comparisons": {
+    "ppe_vs_plaintext_fp64_recheck": {
+     "pairs": 2048,
+     "baseline_mean_us": 12836.856244140625,
+     "other_mean_us": 13025.393612304688,
+     "overhead_pct": {
+      "mean": 1.4687191675151867,
+      "p50": 1.3049271853572852,
+      "p95": 2.589870859364929
+     },
+     "ci95_pct": {
+      "mean": [
+       1.318539517870478,
+       1.6240950323147891
+      ],
+      "p50": [
+       1.0883757809957724,
+       1.4359887607363127
+      ],
+      "p95": [
+       1.3870482207217856,
+       3.6117953570110832
+      ]
+     },
+     "delta_mean_us": 188.53736816406308,
+     "delta_mean_us_ci95": [
+      169.2125009887708,
+      208.48431186523226
+     ],
+     "per_round_overhead_pct": [
+      1.2154128850351498,
+      1.1079433952209117,
+      1.5703593610874478,
+      2.004815564519058
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    },
+    "ppe_vs_plaintext": {
+     "pairs": 2048,
+     "baseline_mean_us": 12720.20129248047,
+     "other_mean_us": 13025.393612304688,
+     "overhead_pct": {
+      "mean": 2.3992727222377663,
+      "p50": 2.2663134880525293,
+      "p95": 3.3883820673106912
+     },
+     "ci95_pct": {
+      "mean": [
+       2.2576291563743593,
+       2.543224536296178
+      ],
+      "p50": [
+       2.029884981121718,
+       2.3953948858174936
+      ],
+      "p95": [
+       2.3223749933421627,
+       4.528898048763807
+      ]
+     },
+     "delta_mean_us": 305.19231982421843,
+     "delta_mean_us_ci95": [
+      287.45816240234393,
+      323.7297608398446
+     ],
+     "per_round_overhead_pct": [
+      2.2277812961898125,
+      2.000765403179816,
+      2.5950671446562934,
+      2.7941104366743463
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    },
+    "plaintext_vs_plaintext_fp64_recheck": {
+     "pairs": 2048,
+     "baseline_mean_us": 12836.856244140625,
+     "other_mean_us": 12720.20129248047,
+     "overhead_pct": {
+      "mean": -0.9087501600199221,
+      "p50": -0.9400811175300339,
+      "p95": -0.7723413327291317
+     },
+     "ci95_pct": {
+      "mean": [
+       -1.0500000933962728,
+       -0.7657929864140386
+      ],
+      "p50": [
+       -1.068425439667845,
+       -0.762517319266184
+      ],
+      "p95": [
+       -1.2932822439240355,
+       -0.5251645612156195
+      ]
+     },
+     "delta_mean_us": -116.65495166015535,
+     "delta_mean_us_ci95": [
+      -134.85431921386652,
+      -98.32225989990302
+     ],
+     "per_round_overhead_pct": [
+      -0.9903065471229211,
+      -0.8753091257990397,
+      -0.9987885500616134,
+      -0.7678405589603754
+     ],
+     "method": "paired circular moving-block bootstrap, blocks of <= 16 consecutive pairs, stratified by round, 4000 replicates, percentile 95% interval"
+    }
+   },
+   "arm_definitions": {
+    "plaintext_fp64_recheck": {
+     "tenant": "plain_b",
+     "kernel": "production",
+     "refine": false
+    },
+    "plaintext": {
+     "tenant": "plain",
+     "kernel": "unified",
+     "refine": false
+    },
+    "ppe": {
+     "tenant": "ppe",
+     "kernel": "unified",
+     "refine": false
+    }
+   }
+  }
+ },
+ "io": {
+  "1.0_field": {
+   "requests": 4,
+   "mean_ms": 1453.8461000000002,
+   "body_rows": 59620.0,
+   "body_bytes": 134869410.0
+  },
+  "1.0_vector": {
+   "requests": 4,
+   "mean_ms": 1695.664625,
+   "body_rows": 59620.0,
+   "body_bytes": 134869410.0,
+   "exact_top_k": 1.0
+  },
+  "2.0_field": {
+   "requests": 4,
+   "mean_ms": 3.5895,
+   "body_rows": 1.0,
+   "body_bytes": 2262.0,
+   "reduction_vs_1.0_body_bytes": 59623.96551724138
+  },
+  "2.0_word": {
+   "requests": 4,
+   "mean_ms": 15.93535,
+   "body_rows": 10.0,
+   "body_bytes": 22620.0,
+   "reduction_vs_1.0_body_bytes": 5962.396551724138
+  },
+  "2.0_vector": {
+   "requests": 4,
+   "mean_ms": 14.850175,
+   "body_rows": 10.0,
+   "body_bytes": 22619.0,
+   "reduction_vs_1.0_body_bytes": 5962.660152968743
+  },
+  "note": "1.0-style = op 'scan': HPIS reads every record of the AID and ships it to HPIC, which decrypts all and filters (the keyword case reads the same whole AID). 2.0 = HPIS selects inside the AID and ships only the hits. The vector query still scans the in-memory index each time (59620 x 512 x 4 B = 122101760 B of RAM); what 2.0 removes is the per-query body read, transfer and decryption.",
+  "in_memory_vector_index_bytes": 122101760
+ }
+}

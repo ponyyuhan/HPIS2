@@ -1,6 +1,6 @@
 # HPIS 2.0 Linux 验收：明文与密文检索的时延对比
 
-**结论：在同一台 Linux 服务器、同一条请求链路上，四个验收场景（SSE 精确字段、SSE 关键词、TEE 向量、PPE 向量）的密文端到端平均时延比明文高 +2.1% ～ +4.8%，95% 置信区间上限最高 +6.6%，均低于 10%。10 万条、真实业务邮件向量、缓存热口径和另一批查询的复测结论相同。** 选做的第 ⑤ 行纯密码学精确检索不满足 10%，如实列出。
+**结论：在同一台 Linux 服务器、同一条请求链路上，四个验收场景（SSE 精确字段、SSE 关键词、TEE 向量、PPE 向量）的密文端到端平均时延比明文高 +2.1% ～ +4.8%，95% 置信区间上限最高 +6.6%，均低于 10%。10 万条、真实业务邮件向量、缓存热口径、另一批查询，以及演示数据扩充后（设备数据 6 万条、全部演示数据 16 万条）的复测结论相同。** 选做的第 ⑤ 行纯密码学精确检索不满足 10%，如实列出。
 
 主测平台：vast.ai Linux 容器，AMD EPYC 7452（服务器 CPU，AVX2 / AES-NI），Debian 12。数据：GloVe-100 公开向量 2 万条。512 个查询各跑 8 轮，每行 4,096 对明密文请求；Top-10，β = 0.25。
 
@@ -12,7 +12,7 @@
 | ④ 向量 Top-10 · 纯密码学 PPE | 3.241 ms | 3.396 ms | **+4.77%**（+4.15 ~ +5.44） | +4.49% | Recall@10 89.2% |
 | ⑤ 选做：PPE 粗排 40 + HPIC 精排 | 3.358 ms | 4.232 ms | **+26.0%**（+25.5 ~ +26.5），超出 | +25.2% | 与明文逐条同序 100% |
 
-复核（平均开销；除 macOS 行外都在同一台 Linux 服务器上）：
+复核（平均开销；除 macOS 行和最后两行外都在同一台 Linux 服务器上；最后两行在另一台同代服务器 AMD EPYC 7402 上，Python 与各依赖版本相同）：
 
 | 复核 | ① | ② | ③ | ④ | ⑤ |
 |---|---:|---:|---:|---:|---:|
@@ -21,6 +21,8 @@
 | 缓存热口径（每种方式连续 16 次再切换，512 × 8 轮） | +1.95% | +3.26% | +2.55% | +6.92% | +30.1% |
 | 另一批 512 个查询（测试集 513–1,024，× 4 轮） | +1.57% | +4.26% | +3.60% | +4.04% | +23.2% |
 | macOS ARM（次要平台：Apple M4，进程限速且同时有其他任务） | +0.23% | +0.35% | +0.07% | +1.13% | +6.30% |
+| 演示设备数据向量（照片 1,010 + 手表 30,571 + 车机 28,583，59,620 条入库，512 × 4 轮；④ Recall@10 82.7%） | +2.80% | +4.08% | +0.27% | +2.51% | +11.6% |
+| 全部演示数据向量（邮件 10 万 + 上述设备数据，159,620 条入库，512 × 4 轮；④ Recall@10 84.1%） | +2.95% | +4.72% | +1.64% | +1.22% | +6.54% |
 
 复核中 ③ 的 −0.31%（业务向量，95% 区间 −1.22% ~ +0.56%）、+0.34%（10 万条，−1.01% ~ +1.83%）以及 macOS 行的区间都跨过 0：在这些负载下明密文差异小于测量误差，**不代表密文更快**。TEE 路径比明文多做向量密钥校验和命中正文的 AES-GCM 解密（约几十微秒），而 512 维或 10 万条时向量打分本身占去大部分时间，所以相对开销趋近于 0。
 
@@ -71,5 +73,7 @@ python -m acceptance.run --dataset $D --rows 20000 --queries 512 --rounds 8 --ex
   --appendix three_arm refine mapped --io-queries 16 --out acceptance/results/linux_x86_glove20k
 python -m acceptance.rollup  # 汇总 → acceptance/results/summary.json（演示看板读取）
 ```
+
+演示数据两行：`python -m acceptance.demo_vectors --out DIR` 写出 `devices-<N>x512.f32` 与 `alldata-<M>x512.f32`（行按固定种子打乱，留出的查询混有各类数据），再以 `--dataset <文件> --dim 512 --rows <总行数−544> --queries 512 --rounds 4 --appendix three_arm --io-queries 4` 运行，结果在 `results/linux_x86_devices`、`results/linux_x86_alldata`，机器与费用记在 `results/meta/demo_data_2026-12/`（约 0.07 美元，实例已销毁）。
 
 复核只改参数：10 万条 `--rows 100000`；缓存热口径 `--run-length 16`；另一批查询 `--query-start 512`；业务向量 `--dataset demo/data/embeddings.f32 --dim 512 --rows <总行数−544>`。每次运行的完整命令记在各自 `summary.json` 的 `command` 字段；逐请求数据在同目录 `samples.jsonl.gz`；远端实际运行的源码在 `results/meta/benchmark_sources.tar.gz`，费用与实例记录在 `results/meta/compute.json`（共 0.08 美元，实例已销毁）。mapped 附录需先 `python -m integration.mapped_index.build_native --output rank.so` 并设 `HPIS_MAPPED_NATIVE=rank.so`。

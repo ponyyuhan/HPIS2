@@ -1,6 +1,6 @@
 {
  "schema": "hpis2-acceptance-rollup/1",
- "generated_utc": "2026-11-20T12:48:01+00:00",
+ "generated_utc": "2026-12-01T11:43:35+00:00",
  "requirement": "同一 Linux 服务器上：明文存储+明文目标查询 vs 密文存储+密文目标查询，端到端时延增加 < 10%（SSE 精确/关键词检索；基于 PPE 与 TEE 的密态向量检索）",
  "headline": {
   "title": "4 个验收场景（SSE 精确/关键词、TEE、PPE）的平均时延损耗在全部复核中均低于 10%",
@@ -74,7 +74,7 @@
    "key": "sse_exact",
    "name_zh": "精确字段 SSE（命中 1 条）",
    "tag": "SSE",
-   "desc_zh": "按唯一字段值查 1 条。明文：明文字段值查明文倒排、取明文正文；密文：HMAC-SHA256 令牌查密文倒排、取 AES-256-GCM 正文，HPIC 解密。 复核：10 万条 +2.61%，业务邮件向量 +2.84%，缓存热口径 +1.95%，另一批查询 +1.57%。",
+   "desc_zh": "按唯一字段值查 1 条。明文：明文字段值查明文倒排、取明文正文；密文：HMAC-SHA256 令牌查密文倒排、取 AES-256-GCM 正文，HPIC 解密。 复核：10 万条 +2.61%，业务邮件向量 +2.84%，演示设备数据 +2.80%，全部演示数据 +2.95%，缓存热口径 +1.95%，另一批查询 +1.57%。",
    "correctness_label": "正确性",
    "rows": 20000,
    "dims": 100,
@@ -148,6 +148,58 @@
     "body_bytes": {
      "plaintext": 2234.0,
      "cipher": 2262.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "device_vectors": {
+    "rows": 59620,
+    "dims": 512,
+    "dataset": "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 2.5987,
+    "cipher_mean_ms": 2.6716,
+    "overhead_pct": 2.8,
+    "ci95": [
+     2.28,
+     3.73
+    ],
+    "p95_overhead_pct": 2.56,
+    "delta_us": 72.9,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 2234.0,
+     "cipher": 2262.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "all_vectors": {
+    "rows": 159620,
+    "dims": 512,
+    "dataset": "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 2.7218,
+    "cipher_mean_ms": 2.8021,
+    "overhead_pct": 2.95,
+    "ci95": [
+     2.51,
+     3.72
+    ],
+    "p95_overhead_pct": 2.18,
+    "delta_us": 80.3,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 2235.0,
+     "cipher": 2263.0
     },
     "pass": true,
     "ci_upper_below_10pct": true
@@ -293,7 +345,7 @@
    "key": "sse_keyword",
    "name_zh": "关键词 SSE（命中 10 条）",
    "tag": "SSE",
-   "desc_zh": "按关键词查 10 条，其余同上。 复核：10 万条 +3.99%，业务邮件向量 +3.84%，缓存热口径 +3.26%，另一批查询 +4.26%。",
+   "desc_zh": "按关键词查 10 条，其余同上。 复核：10 万条 +3.99%，业务邮件向量 +3.84%，演示设备数据 +4.08%，全部演示数据 +4.72%，缓存热口径 +3.26%，另一批查询 +4.26%。",
    "correctness_label": "正确性",
    "rows": 20000,
    "dims": 100,
@@ -367,6 +419,58 @@
     "body_bytes": {
      "plaintext": 22340.0,
      "cipher": 22620.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "device_vectors": {
+    "rows": 59620,
+    "dims": 512,
+    "dataset": "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 2.7456,
+    "cipher_mean_ms": 2.8577,
+    "overhead_pct": 4.08,
+    "ci95": [
+     3.91,
+     4.24
+    ],
+    "p95_overhead_pct": 3.46,
+    "delta_us": 112.1,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 22342.0,
+     "cipher": 22622.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "all_vectors": {
+    "rows": 159620,
+    "dims": 512,
+    "dataset": "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 2.7236,
+    "cipher_mean_ms": 2.8521,
+    "overhead_pct": 4.72,
+    "ci95": [
+     4.6,
+     4.83
+    ],
+    "p95_overhead_pct": 4.46,
+    "delta_us": 128.5,
+    "pairs": 2048,
+    "correctness": "命中结果与明文一致 100%（2048/2048）",
+    "body_bytes": {
+     "plaintext": 22352.0,
+     "cipher": 22632.0
     },
     "pass": true,
     "ci_upper_below_10pct": true
@@ -512,7 +616,7 @@
    "key": "vec_tee",
    "name_zh": "向量 Top-10 · 软硬协同精确（TEE）",
    "tag": "TEE",
-   "desc_zh": "向量索引以 AES-256-GCM 存储，只在 HPIS 可信计算区内解开，用与明文完全相同的排序内核，结果与明文逐条同序。 复核：10 万条 +0.34%，业务邮件向量 -0.31%，缓存热口径 +2.55%，另一批查询 +3.60%。",
+   "desc_zh": "向量索引以 AES-256-GCM 存储，只在 HPIS 可信计算区内解开，用与明文完全相同的排序内核，结果与明文逐条同序。 复核：10 万条 +0.34%，业务邮件向量 -0.31%，演示设备数据 +0.27%，全部演示数据 +1.64%，缓存热口径 +2.55%，另一批查询 +3.60%。",
    "correctness_label": "正确性",
    "rows": 20000,
    "dims": 100,
@@ -586,6 +690,58 @@
     "body_bytes": {
      "plaintext": 22340.0,
      "cipher": 22620.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "device_vectors": {
+    "rows": 59620,
+    "dims": 512,
+    "dataset": "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 12.9248,
+    "cipher_mean_ms": 12.9601,
+    "overhead_pct": 0.27,
+    "ci95": [
+     0.16,
+     0.38
+    ],
+    "p95_overhead_pct": 0.36,
+    "delta_us": 35.3,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序一致 100.00%",
+    "body_bytes": {
+     "plaintext": 22341.0,
+     "cipher": 22621.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "all_vectors": {
+    "rows": 159620,
+    "dims": 512,
+    "dataset": "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 29.4947,
+    "cipher_mean_ms": 29.9777,
+    "overhead_pct": 1.64,
+    "ci95": [
+     1.56,
+     1.71
+    ],
+    "p95_overhead_pct": 1.63,
+    "delta_us": 483.0,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序一致 100.00%",
+    "body_bytes": {
+     "plaintext": 22351.0,
+     "cipher": 22631.0
     },
     "pass": true,
     "ci_upper_below_10pct": true
@@ -731,7 +887,7 @@
    "key": "vec_ppe",
    "name_zh": "向量 Top-10 · 纯密码学 PPE",
    "tag": "PPE",
-   "desc_zh": "HPIS 只持有 RAP 扰动表示 h = xR + e（β=0.25），不依赖可信硬件；同一排序内核，近似检索。 复核：10 万条 +2.51%，业务邮件向量 +3.56%，缓存热口径 +6.92%，另一批查询 +4.04%。",
+   "desc_zh": "HPIS 只持有 RAP 扰动表示 h = xR + e（β=0.25），不依赖可信硬件；同一排序内核，近似检索。 复核：10 万条 +2.51%，业务邮件向量 +3.56%，演示设备数据 +2.51%，全部演示数据 +1.22%，缓存热口径 +6.92%，另一批查询 +4.04%。",
    "correctness_label": "正确性",
    "rows": 20000,
    "dims": 100,
@@ -805,6 +961,58 @@
     "body_bytes": {
      "plaintext": 22340.0,
      "cipher": 22620.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "device_vectors": {
+    "rows": 59620,
+    "dims": 512,
+    "dataset": "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 12.7972,
+    "cipher_mean_ms": 13.1179,
+    "overhead_pct": 2.51,
+    "ci95": [
+     2.31,
+     2.71
+    ],
+    "p95_overhead_pct": 2.54,
+    "delta_us": 320.7,
+    "pairs": 2048,
+    "correctness": "Recall@10 82.73%",
+    "body_bytes": {
+     "plaintext": 22341.0,
+     "cipher": 22621.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
+   },
+   "all_vectors": {
+    "rows": 159620,
+    "dims": 512,
+    "dataset": "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 29.0081,
+    "cipher_mean_ms": 29.3616,
+    "overhead_pct": 1.22,
+    "ci95": [
+     1.11,
+     1.34
+    ],
+    "p95_overhead_pct": 1.36,
+    "delta_us": 353.5,
+    "pairs": 2048,
+    "correctness": "Recall@10 84.12%",
+    "body_bytes": {
+     "plaintext": 22351.0,
+     "cipher": 22632.0
     },
     "pass": true,
     "ci_upper_below_10pct": true
@@ -950,7 +1158,7 @@
    "key": "vec_ppe_rerank",
    "name_zh": "向量 Top-10 · 纯密码学 PPE 粗排 40 + HPIC 精排",
    "tag": "PPE+HPIC",
-   "desc_zh": "HPIS 用 PPE 快速检索取 40 条密文正文；HPIC 用已持有的 DEK 解密，按正文里的原向量以同一内核精排出 Top-10。不依赖可信硬件。 复核：10 万条 +12.01%，业务邮件向量 +19.26%，缓存热口径 +30.14%，另一批查询 +23.22%。",
+   "desc_zh": "HPIS 用 PPE 快速检索取 40 条密文正文；HPIC 用已持有的 DEK 解密，按正文里的原向量以同一内核精排出 Top-10。不依赖可信硬件。 复核：10 万条 +12.01%，业务邮件向量 +19.26%，演示设备数据 +11.58%，全部演示数据 +6.54%，缓存热口径 +30.14%，另一批查询 +23.22%。",
    "correctness_label": "正确性",
    "rows": 20000,
    "dims": 100,
@@ -1027,6 +1235,58 @@
     },
     "pass": false,
     "ci_upper_below_10pct": false
+   },
+   "device_vectors": {
+    "rows": 59620,
+    "dims": 512,
+    "dataset": "演示设备数据向量：照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 12.7858,
+    "cipher_mean_ms": 14.2663,
+    "overhead_pct": 11.58,
+    "ci95": [
+     11.35,
+     11.82
+    ],
+    "p95_overhead_pct": 12.93,
+    "delta_us": 1480.4,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序 96.78%，Recall@10 99.55%",
+    "body_bytes": {
+     "plaintext": 22341.0,
+     "cipher": 90486.0
+    },
+    "pass": false,
+    "ci_upper_below_10pct": false
+   },
+   "all_vectors": {
+    "rows": 159620,
+    "dims": 512,
+    "dataset": "全部演示数据向量：邮件 + 照片、手表、车机（bge-small-zh-v1.5）",
+    "run_length": 1,
+    "platform": "Linux x86_64 (vast.ai container) · AMD EPYC 7402 24-Core Processor",
+    "queries": 512,
+    "rounds": 4,
+    "plaintext_mean_ms": 29.0878,
+    "cipher_mean_ms": 30.9908,
+    "overhead_pct": 6.54,
+    "ci95": [
+     6.39,
+     6.69
+    ],
+    "p95_overhead_pct": 6.87,
+    "delta_us": 1903.0,
+    "pairs": 2048,
+    "correctness": "Top-10 与明文逐条同序 93.65%，Recall@10 97.55%",
+    "body_bytes": {
+     "plaintext": 22351.0,
+     "cipher": 90527.0
+    },
+    "pass": true,
+    "ci_upper_below_10pct": true
    },
    "warm_cache": {
     "rows": 20000,
@@ -1337,6 +1597,8 @@
   "main": "acceptance/results/linux_x86_glove20k",
   "scale": "acceptance/results/linux_x86_glove100k",
   "business_vectors": "acceptance/results/linux_x86_business",
+  "device_vectors": "acceptance/results/linux_x86_devices",
+  "all_vectors": "acceptance/results/linux_x86_alldata",
   "warm_cache": "acceptance/results/linux_x86_glove20k_warm",
   "replicate": "acceptance/results/linux_x86_glove20k_holdout",
   "secondary_platform": "acceptance/results/macos_arm64_glove20k"

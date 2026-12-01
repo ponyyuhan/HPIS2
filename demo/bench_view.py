@@ -90,6 +90,9 @@ def _rollup_view(data: dict) -> dict:
         "environment": {},
         "scenarios": scenarios,
     }
+    checks = _checks_table(shown)
+    if checks:
+        view["checks"] = checks
     io = data.get("io")
     if isinstance(io, dict) and io.get("rows"):
         labels = {"1.0": "无密文索引：全量读取", "精确字段": "精确字段（1 条）", "关键词": "关键词（10 条）", "向量": "向量 Top-10（10 条）"}
@@ -105,6 +108,40 @@ def _rollup_view(data: dict) -> dict:
             rows.append(r)
         view["io"] = {"title": "每次查询读出的数据量", "desc": "", "rows": rows}
     return view
+
+
+# Reruns shown next to the main run: same Linux server and method, more or different data.
+CHECKS = (
+    ("scale", "GloVe {rows}"),
+    ("business_vectors", "邮件向量 {rows}"),
+    ("device_vectors", "设备数据 {rows}"),
+    ("all_vectors", "全部演示数据 {rows}"),
+)
+
+
+def _rows_text(n) -> str:
+    return f"{n / 10000:.1f} 万条".replace(".0 万", " 万") if n >= 10000 else f"{n:,} 条"
+
+
+def _checks_table(rows: list[dict]) -> dict | None:
+    """Overhead of each shown scenario in the main run and in the data-scale reruns (columns present in any row)."""
+    keys = [(k, fmt) for k, fmt in CHECKS if any(isinstance(r.get(k), dict) for r in rows)]
+    if not keys or not rows:
+        return None
+    first = lambda k: next(r[k] for r in rows if isinstance(r.get(k), dict))  # noqa: E731
+    main_rows = rows[0].get("rows") or 0
+    cols = [{"key": "main", "label": f"主测 GloVe {_rows_text(main_rows)}" if main_rows else "主测"}]
+    cols += [{"key": k, "label": fmt.format(rows=_rows_text(first(k)["rows"]))} for k, fmt in keys]
+    table = []
+    for r in rows:
+        cells = [{"pct": r["overhead_pct"], "hi": (r.get("ci95") or [None, None])[1]}]
+        for k, _ in keys:
+            c = r.get(k) if isinstance(r.get(k), dict) else None
+            cells.append({"pct": c["overhead_pct"], "hi": (c.get("ci95") or [None, None])[1]} if c else None)
+        table.append({"name": r.get("name_zh"), "tag": r.get("tag"), "cells": cells})
+    worst = max(c["pct"] for t in table for c in t["cells"] if c)
+    return {"title": "数据规模变化后的复核", "cols": cols, "rows": table, "worst": worst,
+            "note": "Linux 服务器（AMD EPYC），同一条请求链路、同样的方法；每格为密态检索相对常规检索的平均时延损耗"}
 
 
 def _scrub(obj):
