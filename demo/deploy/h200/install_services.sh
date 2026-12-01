@@ -8,6 +8,9 @@
 #   ./install_services.sh --native-models  # plus vLLM servers (serve.sh --native)
 #   ./install_services.sh --uninstall
 #
+# It also sets up the second page (two_ports.sh): hpis2-demo's port shows 多端协同 without 场景二,
+# hpis2-demo-full on HPIS_DEMO_FULL_PORT [8782] the full page with the answers as the model wrote them.
+#
 # The demo service takes its model settings from the current shell:
 #   HPIS_LLM_BACKEND (ollama | h200 | openrouter), HPIS_LLM_QWEN_MODEL, HPIS_LLM_GEMMA_MODEL,
 #   HPIS_LLM_OLLAMA_URL, HPIS_LLM_OLLAMA_KEEP_ALIVE, HPIS_LLM_QWEN_LABEL, HPIS_LLM_GEMMA_LABEL,
@@ -60,11 +63,12 @@ MSG
 fi
 
 if $uninstall; then
-  for u in hpis2-demo hpis2-ollama hpis2-ollama-plain hpis2-qwen hpis2-gemma; do
+  for u in hpis2-demo hpis2-demo-full hpis2-ollama hpis2-ollama-plain hpis2-qwen hpis2-gemma; do
     systemctl --user disable --now "$u.service" 2>/dev/null || true
     rm -f "${units:?}/${u:?}.service"
   done
-  rm -f "${envfile:?}"
+  rm -rf "${units:?}/hpis2-demo.service.d"
+  rm -f "${envfile:?}" "$(dirname "$envfile")/demo-port1.env" "$(dirname "$envfile")/demo-full.env"
   rm -rf "${mirror_base:?}"  # links and manifest copies only; the linked weights stay where they are
   systemctl --user daemon-reload
   echo "removed"
@@ -311,6 +315,9 @@ if $ollama; then
 fi
 echo "settings:  $envfile"
 echo "check:     $here/check.sh"
+echo
+"$here/two_ports.sh"  # page 1 without 场景二, page 2 (HPIS_DEMO_FULL_PORT, 8782) the full page
+echo
 if $lan; then
   echo "page:      http://$(hostname -I 2>/dev/null | awk '{print $1}'):$port   (anyone on the intranet can open it)"
   echo "record:    https://$(hostname -I 2>/dev/null | awk '{print $1}'):${HPIS_DEMO_HTTPS_PORT:-8781}   (the same page; open it here to record a video)"

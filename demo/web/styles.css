@@ -90,11 +90,10 @@
   --tc0: #0c8f7c; --tc1: #2f6fd1; --tc2: #6c5ce0; --tc3: #c2417e; --tc4: #5d8a0c;
   --tc5: #0e86a6; --tc6: #4f46e5; --tc7: #a62fb5; --tc8: #0f8a5f; --tc9: #5b6b82;
   --aid-1: #0c8f7c; --aid-2: #2f6fd1; --aid-3: #6c5ce0; --aid-4: #c2417e;
-  /* the devices in the 模型上下文 bar (in prompt order PC, 手机, 手表, 车机: neighbours stay apart for colour-blind
-     viewers too), each with the label ink that reads on it */
+  /* the devices in 一次提问的传输上下文 (in the plan's order PC, 手机, 手表, 车机: neighbours stay apart for
+     colour-blind viewers too) */
   --dev-pc: #2a78d6; --dev-phone: #1baf7a; --dev-watch: #eda100; --dev-car: #6250d6;
-  --dev-pc-ink: #fff; --dev-phone-ink: #0b0b0b; --dev-watch-ink: #0b0b0b; --dev-car-ink: #fff;
-  --cshow-backdrop: rgba(28, 22, 14, .62); /* behind 模型拿到的上下文 */
+  --cshow-backdrop: rgba(28, 22, 14, .62); /* behind 一次提问的传输上下文 */
   /* architecture diagram */
   --arch-box: rgba(255, 255, 255, .78);
   --arch-box-line: rgba(74, 56, 24, .16);
@@ -1058,7 +1057,6 @@ body.scoreboard main { padding-bottom: 1rem; }
   --tc5: #22d3ee; --tc6: #818cf8; --tc7: #e879f9; --tc8: #34d399; --tc9: #94a3b8;
   --aid-1: #2fe3c4; --aid-2: #5aa9ff; --aid-3: #a594ff; --aid-4: #f472b6;
   --dev-pc: #3987e5; --dev-phone: #199e70; --dev-watch: #c98500; --dev-car: #9085e9;
-  --dev-pc-ink: #04122a; --dev-phone-ink: #04122a; --dev-watch-ink: #04122a; --dev-car-ink: #04122a;
   --cshow-backdrop: rgba(2, 6, 16, .8);
   --arch-box: rgba(255, 255, 255, .035);
   --arch-box-line: rgba(140, 170, 255, .24);
@@ -1307,101 +1305,6 @@ body[data-mode="multi"] #device { display: none; }
 .flow g { transition: opacity .45s ease; }
 .flow g.gone { opacity: 0 !important; pointer-events: none; }
 
-/* ------------------------------------------------------------ 模型上下文 */
-/* Under each lane's answer: what its model was given. One block per device as wide as its share of the tokens,
-   its record count inside; a red hatched 缺失 block (as wide as its label) for a device whose data the lane did
-   not receive; grey for the instructions and the question. A click opens the whole text in the panel. */
-.ctx { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head open" "bar bar"; align-items: center; gap: .3rem .6rem; margin-top: .55rem; padding: .36rem .5rem .42rem; border-radius: 11px; border: 1px solid var(--line); background: var(--well); cursor: pointer; animation: rise .4s both; transition: border-color .2s, box-shadow .2s; }
-.ctx:hover { border-color: color-mix(in srgb, var(--c) 45%, var(--line-2)); box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--c) 65%, transparent); }
-.ctx:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
-.ctx__head { grid-area: head; display: flex; align-items: center; gap: .45rem; min-width: 0; font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
-.ctx__title { flex: none; display: inline-flex; align-items: center; gap: .3rem; font-weight: 760; color: var(--text); }
-.ctx__title .i { color: var(--c); }
-.ctx__sum, .ctx__tok { flex: none; font-variant-numeric: tabular-nums; }
-.ctx__sum::before, .ctx__tok::before, .ctx__miss::before { content: "·"; margin-right: .45rem; color: var(--dim); font-weight: 400; }
-.ctx__miss { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-weight: 760; color: var(--risk-ink); }
-/* how the context was built, after the token count: 全量 10 万封 (HPIC 1.0) / 仅解密命中 10 封 (HPIC 2.0) */
-.ctx__src { flex: none; padding: .04rem .45rem; border-radius: 999px; font-style: normal; font-size: .72rem; font-weight: 780; white-space: nowrap; }
-.ctx__src--plain { color: var(--plain); background: color-mix(in srgb, var(--plain) 13%, transparent); }
-.ctx__src--v2 { color: var(--v2); background: var(--v2-tint); }
-.ctx__src .s, .ctx.tight .ctx__src .l { display: none; }
-.ctx.tight .ctx__src .s { display: inline; }
-.ctx.squeeze .cseg { min-width: 1.35rem; padding: 0 .3rem; }
-.ctx.squeeze .cseg.miss .i { display: none; } /* 缺失 keeps its word; the bar order names the device */
-.ctx.nosrc .ctx__src { display: none; }
-.ctx__open { grid-area: open; display: inline-flex; align-items: center; gap: .1rem; font-size: .76rem; font-weight: 720; color: var(--c); white-space: nowrap; }
-.ctx__open .i { width: 1rem; height: 1rem; }
-.cbar { display: flex; gap: 2px; min-width: 0; height: 1.2rem; }
-.ctx > .cbar { grid-area: bar; }
-.cseg { flex: 1 1 0; min-width: 2.25rem; display: flex; align-items: center; padding: 0 .4rem; border-radius: 4px; overflow: hidden; font-style: normal; font-size: .7rem; font-weight: 720; line-height: 1; white-space: nowrap; }
-.cseg > span { flex: none; display: inline-flex; align-items: center; gap: .28em; }
-.cseg .i { width: 1.1em; height: 1.1em; }
-.cseg em { font-style: normal; }
-.cseg b { font-family: var(--num); font-weight: 800; }
-.cbar.short .cseg:not(.sys) em { display: none; } /* not room for every name: icon and count */
-.cseg.bare > span { visibility: hidden; }
-.cseg.dev--pc { background: var(--dev-pc); color: var(--dev-pc-ink); }
-.cseg.dev--phone { background: var(--dev-phone); color: var(--dev-phone-ink); }
-.cseg.dev--watch { background: var(--dev-watch); color: var(--dev-watch-ink); }
-.cseg.dev--car { background: var(--dev-car); color: var(--dev-car-ink); }
-.cseg.sys { background: var(--track); color: var(--muted); }
-.cseg.miss { flex: none; color: var(--risk-ink); background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--risk) 24%, transparent) 0 3px, transparent 3px 7px), var(--risk-tint); outline: 1px dashed color-mix(in srgb, var(--risk) 75%, transparent); outline-offset: -1px; }
-.cseg.miss b { font-family: var(--cn); }
-/* a short answer card (1366 × 768, 多端协同): the strip is one row, the bar between its title and the chevron */
-@container answer (max-height: 19rem) {
-  .ctx { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "head bar open"; gap: .5rem; margin: .35rem -.3rem -.4rem; padding: .08rem .3rem; border-color: transparent; background: none; }
-  .ctx:hover { background: var(--well); }
-  .cbar { height: 1.1rem; }
-  .ctx__sum, .ctx__miss { display: none; }
-  .ctx__open { font-size: 0; }
-  /* and the evidence of several devices keeps to one row that scrolls sideways, as in 单端问答, so the strip
-     does not take the answer's lines */
-  .evlist--multi { flex-wrap: nowrap; max-height: none; overflow-x: auto; overflow-y: hidden; }
-}
-/* a card with room for little more than one line (单端问答 at 768 px while the flow drawing is on screen): the
-   streaming answer keeps that line; the strip shows once the results layout gives the card its room */
-@container answer (max-height: 10rem) { .ctx { display: none; } }
-
-/* the panel: the context exactly as the model received it */
-.drawer--ctx { width: min(48rem, 94vw); }
-.drawer--ctx[data-lane="plain"] { --c: var(--plain); }
-.drawer--ctx[data-lane="v2"] { --c: var(--v2); }
-.ctxp__title { margin: 0; display: inline-flex; align-items: center; gap: .5rem; font-size: 1.08rem; font-weight: 780; color: var(--text); }
-.ctxp__title .i { color: var(--c, var(--v2)); }
-.ctxp__lane { font-style: normal; font-size: .74rem; font-weight: 780; letter-spacing: .06em; padding: .14rem .55rem; border-radius: 7px; color: var(--c); background: color-mix(in srgb, var(--c) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 34%, transparent); }
-.ctxv { display: grid; gap: .8rem; }
-.ctxv__tee { margin: 0; display: flex; align-items: flex-start; gap: .55rem; padding: .65rem .85rem; border-radius: 12px; font-size: .88rem; line-height: 1.6; color: var(--ink-soft); background: var(--well); border: 1px solid var(--line); }
-.ctxv__tee .i { flex: none; width: 1.15rem; height: 1.15rem; margin-top: .12em; color: var(--c); }
-.ctxv__sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .4rem; margin-top: .2rem; }
-.ctxv__sum b { font-family: var(--num); font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; color: var(--text); }
-.ctxv__sum > span { font-size: .9rem; font-weight: 700; color: var(--muted); }
-.ctxv__sum em { font-style: normal; margin-left: .35rem; font-size: .88rem; color: var(--ink-soft); }
-.cbar--lg { height: 1.75rem; gap: 3px; }
-.cbar--lg .cseg { min-width: 2.6rem; padding: 0 .55rem; font-size: .8rem; border-radius: 5px; }
-.ctxv__sec { border: 1px solid var(--line); border-radius: 12px; background: var(--well); overflow: hidden; }
-.ctxv__sec > summary, .ctxv__qh { list-style: none; display: flex; align-items: center; gap: .45rem; padding: .55rem .8rem; font-size: .9rem; }
-.ctxv__sec > summary { cursor: pointer; }
-.ctxv__sec > summary::-webkit-details-marker { display: none; }
-.ctxv__sec > summary::after { content: ""; flex: none; width: .45rem; height: .45rem; margin: 0 .2rem 0 .3rem; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
-.ctxv__sec:not([open]) > summary::after { transform: rotate(-45deg); }
-.ctxv__sec summary .i, .ctxv__qh .i { flex: none; color: var(--muted); }
-.ctxv__sec summary b, .ctxv__qh b { font-weight: 760; color: var(--text); }
-.ctxv__sec summary em { margin-left: auto; font-style: normal; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ctxv__sw { flex: none; width: .72rem; height: .72rem; border-radius: 3px; background: var(--dev, var(--track)); }
-.ctxv__sec.dev--pc { --dev: var(--dev-pc); }
-.ctxv__sec.dev--phone { --dev: var(--dev-phone); }
-.ctxv__sec.dev--watch { --dev: var(--dev-watch); }
-.ctxv__sec.dev--car { --dev: var(--dev-car); }
-.ctxv__sec pre { margin: 0; padding: .7rem .9rem .85rem; border-top: 1px solid var(--line); background: var(--answer-bg); font-family: var(--cn); font-size: .84rem; line-height: 1.75; color: var(--ink-soft); white-space: pre-wrap; word-break: break-word; }
-.ctxv__sec--miss { border-color: color-mix(in srgb, var(--risk) 45%, transparent); background: var(--risk-tint); }
-.ctxv__sec--miss .ctxv__sw { background: repeating-linear-gradient(-45deg, var(--risk) 0 2px, transparent 2px 4px); outline: 1px dashed var(--risk); }
-.ctxv__sec--miss summary em { color: var(--risk-ink); font-weight: 720; }
-.ctxv__n { font-family: var(--num); font-weight: 800; color: var(--text); }
-.ctxv__h { font-weight: 800; color: var(--text); }
-.ctxv .miss { color: var(--risk); font-weight: 800; }
-.ctxv__intro { margin: .15rem 0 -.35rem; font-size: .84rem; color: var(--muted); }
-.ctxv__note { margin: 0; display: flex; align-items: center; gap: .4rem; padding: 0 .9rem .7rem; font-size: .8rem; color: var(--muted); background: var(--answer-bg); }
-.ctxv__foot { margin: 0; font-size: .78rem; color: var(--dim); text-align: right; }
 /* 性能对比: the same scenarios rerun on more or different data (a row per scenario, a column per run) */
 .bchk table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .bchk th, .bchk td { padding: .5rem .7rem; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -1415,7 +1318,7 @@ body[data-mode="multi"] #device { display: none; }
 .bchk__scroll { overflow-x: auto; }
 
 /* ------------------------------------------------------------ 一次提问的传输上下文 (the 传输上下文 button) */
-/* the button: in the run toolbar, usable once both lanes have their context */
+/* the button: in the run toolbar, usable once both lanes have their evidence */
 .btn--ctx { color: var(--v2b); border: 1.5px solid color-mix(in srgb, var(--v2b) 42%, transparent); }
 .btn--ctx:not(:disabled) { animation: rise .35s both; }
 .btn--ctx:not(:disabled):hover { background: color-mix(in srgb, var(--v2b) 8%, var(--surface)); }

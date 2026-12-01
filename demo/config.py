@@ -116,3 +116,10 @@ WEB_PORT = int(os.environ.get("HPIS_DEMO_PORT", "8780"))
 # Browsers record a page (screen capture) only over https or on localhost, so the demo
 # also serves https here; 0 turns it off.
 WEB_HTTPS_PORT = int(os.environ.get("HPIS_DEMO_HTTPS_PORT", "8781"))
+
+# One checkout can serve two pages with different content (demo/deploy/h200/two_ports.sh):
+# the HPIC 1.0 scenarios 多端协同 offers ("sync" = 场景一, "direct" = 场景二) ...
+SCENARIOS = tuple(s for s in os.environ.get("HPIS_DEMO_SCENARIOS", "sync,direct").replace(" ", "").split(",") if s)
+# ... and whether both lanes' answers are shown as the model wrote them: standard markdown layout only,
+# citations left as [n] text, nothing emphasised or turned into controls.
+RAW_ANSWERS = os.environ.get("HPIS_DEMO_RAW_ANSWERS") == "1"

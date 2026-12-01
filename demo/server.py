@@ -244,6 +244,17 @@ MULTI_SCENARIOS = [
 ]
 
 
+def offered_scenarios() -> list[dict]:
+    """The HPIC 1.0 scenarios this page offers (config.SCENARIOS, in their usual order; never none)."""
+    return [s for s in MULTI_SCENARIOS if s["id"] in config.SCENARIOS] or MULTI_SCENARIOS[:1]
+
+
+def multi_route(asked) -> str:
+    """The HPIC 1.0 route of a 多端协同 run: 场景二 (direct) only where this page offers it."""
+    offered = {s["route"] for s in offered_scenarios()}
+    return "direct" if asked == "direct" and "direct" in offered else "phone"
+
+
 def device_rows(state) -> list[dict]:
     """The user's devices: one anonymous AID each, what they hold, what HPIC 1.0 receives per question."""
     from hpis.provision import read_config
@@ -296,7 +307,7 @@ def multi_rows(state) -> dict:
         "hpic1_options": [o for o in HPIC1_OPTIONS if set(o["devices"]) <= have] or HPIC1_OPTIONS[:1],
         "scenarios": [
             {**s, "devices": [d for d in s["devices"] if d in have], "default": [d for d in s["default"] if d in have]}
-            for s in MULTI_SCENARIOS
+            for s in offered_scenarios()
         ],
     }
 
@@ -331,6 +342,7 @@ async def status(request):
         "progress": state.get("progress"),
         "error": state.get("error"),
         "httpsPort": state.get("https_port"),
+        "rawAnswers": config.RAW_ANSWERS,
         "models": model_options(),
         "defaultModel": config.DEFAULT_MODEL,
         "network": config.Network().describe(),
@@ -379,7 +391,7 @@ async def run(request):
         hpic1 = payload.get("hpic1")
         if not isinstance(hpic1, list):
             hpic1 = HPIC1_OPTIONS[0]["devices"]
-        route = "direct" if payload.get("route") == "direct" else "phone"
+        route = multi_route(payload.get("route"))
         multi = {"hpic1": [d for d in hpic1 if d in BY_ID], "route": route}
     response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson", "Cache-Control": "no-store"})
     await response.prepare(request)

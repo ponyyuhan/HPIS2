@@ -286,6 +286,18 @@ class MultiTest(unittest.TestCase):
             self.assertEqual([o["id"] for o in multi["hpic1_options"]], ["watch", "pc", "phone_watch"])
             self.assertEqual([(sc["id"], sc["route"]) for sc in multi["scenarios"]], [("sync", "phone"), ("direct", "direct")])
             self.assertEqual(multi["scenarios"][1]["default"], ["watch"])
+            self.assertFalse(st["rawAnswers"])
+            # a second page from the same checkout (two_ports.sh): only 场景一, answers as the model wrote them
+            saved = (server.config.SCENARIOS, server.config.RAW_ANSWERS)
+            server.config.SCENARIOS, server.config.RAW_ANSWERS = ("sync",), True
+            try:
+                st2 = await (await client.get("/api/status")).json()
+                self.assertEqual([sc["id"] for sc in st2["multi"]["scenarios"]], ["sync"])
+                self.assertTrue(st2["rawAnswers"])
+                self.assertEqual((server.multi_route("direct"), server.multi_route("phone")), ("phone", "phone"))
+            finally:
+                server.config.SCENARIOS, server.config.RAW_ANSWERS = saved
+            self.assertEqual(server.multi_route("direct"), "direct")
             self.assertTrue(all("可读取" not in d["exposure"] for d in st["devices"]))
             # a multi run over HTTP, stopped while both answers stream
             resp = await client.post("/api/run", json={"question": "慢慢说：德国的照片和十月的跑步", "model": "qwen",

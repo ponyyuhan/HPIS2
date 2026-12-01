@@ -473,7 +473,7 @@ class Flow {
 const IDLE = `<div class="ph ph--idle"><i></i><b>等待提问</b><span>点击「开始对比」，两条路径会同时检索并作答</span></div>`;
 function buildLanes() {
   const host = $("#lanes");
-  for (const L of Object.values(state.lanes)) { L.flow.destroy(); ctxFit.unobserve($("[data-ctx]", L.el)); }
+  for (const L of Object.values(state.lanes)) L.flow.destroy();
   state.lanes = {};
   host.innerHTML = "";
   host.classList.add("two");
@@ -503,10 +503,8 @@ function buildLanes() {
         <div class="answer__notice" data-notice hidden></div>
         <div class="answer__text" data-answer>${IDLE}</div>
         <div class="evlist" data-evlist></div>
-        <div class="ctx" data-ctx role="button" tabindex="0" hidden></div>
       </div>`;
     host.appendChild(el);
-    ctxFit.observe($("[data-ctx]", el));
     // 多端协同: the comparison column (scoreboard + key-facts checklist) sits between the two lanes
     if (multi && id === "plain") host.insertAdjacentHTML("beforeend", BOARD);
     const flow = new Flow($("[data-flow]", el), multi ? (id === "plain" ? plainTopo() : topoV2()) : cfg);
@@ -658,9 +656,7 @@ function resetLanes() {
     L.decryptRows = null;
     L.up = null;
     L.missing = null;
-    L.ctx = null;
     L.xfer = null;
-    renderCtx(L.id);
     L.el.classList.remove("running", "done", "halted");
     for (const li of $$(".rail li", L.el)) {
       li.className = li.hasAttribute("data-total") ? "rail__total" : "";
@@ -686,8 +682,8 @@ function resetLanes() {
     setTicker(L.id);
   }
   $("#board")?.classList.remove("final");
-  if ($("#ctxpanel").classList.contains("on")) closeDrawer(); // it showed the last run's context
   if (cshow.open) closeShow();
+  syncShowBtn();
   applyMulti();
   $("#verdict").classList.remove("on");
   document.body.classList.remove("scoreboard", "results");
@@ -698,14 +694,21 @@ function resetLanes() {
 function renderAnswer(id, final = false) {
   const L = lane(id);
   const box = $("[data-answer]", L.el);
+  // standard markdown layout (bold, headings, list bullets, line breaks)
   let html = esc(L.text)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/^#{1,4}\s*(.+)$/gm, "<strong>$1</strong>")
-    .replace(/^\s*[-*]\s+/gm, "• ")
-    .replace(/\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g, (_, nums) =>
-      nums.split(/[,，、]/).map((n) => `<button class="cite" data-n="${n.trim()}">${n.trim()}</button>`).join(""))
-    .replace(/这部分无法回答/g, `<strong class="miss">这部分无法回答</strong>`) // a device whose data HPIC 1.0 did not get
-    .replace(/\n/g, "<br>");
+    .replace(/^\s*[-*]\s+/gm, "• ");
+  // A page that shows the answers as the model wrote them (status.rawAnswers, the second port) stops there:
+  // citations stay [n] text and nothing is emphasised. Otherwise citations become chips that open the
+  // record, and 「这部分无法回答」 (a device whose data HPIC 1.0 did not get) is marked.
+  if (!state.status?.rawAnswers) {
+    html = html
+      .replace(/\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g, (_, nums) =>
+        nums.split(/[,，、]/).map((n) => `<button class="cite" data-n="${n.trim()}">${n.trim()}</button>`).join(""))
+      .replace(/这部分无法回答/g, `<strong class="miss">这部分无法回答</strong>`);
+  }
+  html = html.replace(/\n/g, "<br>");
   if (!final) html += `<span class="caret"></span>`;
   box.innerHTML = html;
   box.scrollTop = final ? 0 : box.scrollHeight;
@@ -796,7 +799,7 @@ async function run() {
   state.run = multi
     ? { mode: "multi", devices: state.mpreset?.devices || DEVICE_ORDER, facts: state.mpreset?.facts || [], scen: pick.sc.id, route: pick.route, hpic1: pick.devices, t0: performance.now() }
     : { kind: state.kind, device: state.device, total: null };
-  state.run.question = question; // for 模型拿到的上下文
+  state.run.question = question; // for 一次提问的传输上下文
   const ctrl = new AbortController();
   state.abort = ctrl;
   $("#run").disabled = true;
@@ -967,7 +970,7 @@ function handle(ev, question) {
   const L = id ? lane(id) : null;
   const t = ev.t;
   if (id && !L) return;
-  if (L) noteXfer(L, ev); // for 一次提问的传输上下文 and the strip's source badge
+  if (L) noteXfer(L, ev); // for 一次提问的传输上下文
   const unit = kindOf(state.run?.kind).unit;
   switch (ev.type) {
     case "plan": {
@@ -1158,13 +1161,6 @@ function handle(ev, question) {
       stage(id, keys[keys.indexOf("generate") - 1], "end", t);
       stage(id, "generate", "start", t);
       $("[data-answer]", L.el).innerHTML = `<span class="ph">模型生成中…</span>`;
-      break;
-    }
-    // what the lane's model is given, sent just before it starts: the strip under the answer
-    case "context": {
-      if (L.done) break;
-      L.ctx = ev;
-      renderCtx(id);
       break;
     }
     case "token": {
@@ -1661,159 +1657,7 @@ async function cipherView() {
     <p class="muted" style="font-family:var(--cn);margin-top:1.2rem">以上数据直接读取自 HPIS 的存储文件。HPIS 无法从中得知${kind === "mail" ? "发件人、主题、时间或内容" : kind === "photo" ? "拍摄地点、时间或画面" : "时间、地点或内容"}；只有持有密钥的终端，或终端授权的 HPIC 在本次请求内，才能打开命中的这几条。</p>
   </div>`;
 }
-function closeDrawer() {
-  $("#drawer").classList.remove("on");
-  $("#ctxpanel").classList.remove("on");
-  $("#ctxpanel").setAttribute("aria-hidden", "true");
-  $("#scrim").classList.remove("on");
-}
-
-// ------------------------------------------------------------------ 模型上下文
-// What a lane's model was given (the context event, sent just before the model starts; demo/prompts.py
-// build_context, the same for both lanes). Under the answer: one block per device, as wide as its share of
-// the estimated tokens, with its record count; a red hatched 缺失 block for a device whose data the lane did
-// not receive; a grey block for the instructions and the question. A click opens the whole text.
-const tokText = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 9950 ? 0 : 1)}k` : String(Math.round(n || 0)));
-const LANE_TAG = { plain: "HPIC 1.0", v1: "HPIS 1.0", v2: "HPIC 2.0" };
-const ctxPanel = { at: 0 }; // when the panel opened (see the scrim)
-// "5 封邮件", "6 张照片", "8 条运动记录"; several devices together: "23 条记录"
-const recCount = (kind, n) => (KINDS[kind] ? `${intText(n)} ${KINDS[kind].unit}${KINDS[kind].noun}` : `${intText(n)} 条记录`);
-const ctxRecords = (c) => recCount(c.kind, c.records);
-// "10 万封", "1,010 张", "13.3 万条"
-const bigCount = (n, unit) => (n >= 1e4 ? `${wanText(n).trim()}${unit}` : `${intText(n)} ${unit}`);
-// how a lane built its model context, for the strip's badge: HPIC 1.0 processed every record it was sent (inside its
-// confidential computing environment), HPIC 2.0 decrypted only the hits HPIS returned. Null until the lane has said.
-function ctxSource(L) {
-  const x = L?.xfer, c = L?.ctx;
-  if (!x || !c) return null;
-  const multi = c.kind === "multi";
-  const unit = multi ? "条" : KINDS[c.kind]?.unit || "条";
-  const picked = `从中选出 ${intText(c.records || 0)} ${unit}`;
-  if (L.id === "plain") {
-    const n = multi ? Object.values(x.scan || {}).reduce((a, b) => a + b, 0) : x.scanned || 0;
-    const bytes = x.final?.up ?? x.up ?? Object.values(x.dev).reduce((a, b) => a + b, 0);
-    if (!n) return null;
-    return { long: `全量 ${bigCount(n, unit)}`, short: "全量",
-      text: `在机密计算环境内处理了全部 ${multi ? bigCount(n, unit) : `${intText(n)} ${unit}`}（${sizeText(bytes)}），${picked}` };
-  }
-  const n = x.opened || 0, bytes = (x.hits || []).reduce((a, h) => a + h.down, 0);
-  if (!n) return null;
-  return { long: `仅解密命中 ${intText(n)} ${unit}`, short: "仅命中",
-    text: `HPIS 只返回命中的 ${intText(n)} ${unit}密文，HPIC 2.0 只解密这 ${intText(n)} ${unit}（${sizeText(bytes)}），${picked}` };
-}
-// the blocks, in the prompt's device order, then the instructions and the question
-function ctxParts(c) {
-  const total = Math.max(1, c.total_tokens || 0);
-  const share = (n) => `${Math.max(1, Math.round((100 * n) / total))}%`;
-  const parts = (c.sections || []).map((s) => {
-    const d = deviceOf(s.device);
-    const what = `${d.label} · ${s.kind_label || kindOf(d.kind).label}`;
-    return s.missing
-      ? { cls: "miss", icon: d.icon, label: d.label, value: "缺失", tokens: s.tokens, title: `${what}：本次没有收到这台设备的数据` }
-      : { cls: `dev dev--${s.device}`, icon: d.icon, label: d.label, value: intText(s.records), tokens: s.tokens,
-          title: `${what}：${recCount(d.kind, s.records)}，约 ${tokText(s.tokens)} token，占 ${share(s.tokens)}` };
-  });
-  const rest = (c.system_tokens || 0) + (c.question_tokens || 0);
-  parts.push({ cls: "sys", icon: null, label: "指令", value: "", tokens: rest, title: `系统指令与问题：约 ${tokText(rest)} token，占 ${share(rest)}` });
-  return parts;
-}
-// (a 缺失 block is as wide as its label: it stands for data that is not there, not for tokens)
-const ctxBar = (c, cls = "") =>
-  `<div class="cbar${cls}">${ctxParts(c).map((p) => `<i class="cseg ${esc(p.cls)}"${p.cls === "miss" ? "" : ` style="flex-grow:${Math.max(1, p.tokens)}"`} title="${esc(p.title)}"><span>${p.icon ? ICON(p.icon) : ""}<em>${esc(p.label)}</em>${p.value ? `<b>${esc(p.value)}</b>` : ""}</span></i>`).join("")}</div>`;
-// Labels that do not fit: the whole bar drops the device names (icon and count stay), then a block still too
-// narrow shows nothing (its tooltip and the panel still name it). Never a clipped label.
-function fitCtxBar(bar, keepShort = false) {
-  if (!bar) return;
-  const segs = $$(".cseg", bar);
-  const fits = (seg) => {
-    const label = seg.firstElementChild, pad = parseFloat(getComputedStyle(seg).paddingLeft) || 0;
-    return !label || label.offsetWidth + 2 * pad <= seg.clientWidth + 0.5;
-  };
-  if (!keepShort) bar.classList.remove("short");
-  for (const seg of segs) seg.classList.remove("bare");
-  if (!bar.offsetWidth) return; // not on screen: fitted when it is (the observer calls again)
-  if (!segs.every(fits)) bar.classList.add("short");
-  for (const seg of segs) if (!fits(seg)) seg.classList.add("bare");
-}
-// The strip stays one row: when the bar lacks room its blocks drop the device names (icon and count stay), the
-// source badge takes its short form (全量 / 仅命中), the blocks narrow (a 缺失 block keeps its word), and only then
-// the badge steps aside (its sentence is also in the strip's label). Never a wrap or a clipped word.
-function fitStrip(host) {
-  const bar = $(".cbar", host);
-  if (!bar) return;
-  host.classList.remove("tight", "squeeze", "nosrc");
-  bar.classList.remove("short");
-  for (const seg of $$(".cseg", bar)) seg.classList.remove("bare");
-  if (host.offsetWidth) {
-    const over = () => bar.scrollWidth > bar.clientWidth + 1;
-    for (const step of ["short", "tight", "squeeze", "nosrc"]) if (over()) (step === "short" ? bar : host).classList.add(step);
-  }
-  fitCtxBar(bar, bar.classList.contains("short"));
-}
-const ctxFit = new ResizeObserver((entries) => {
-  for (const e of entries) {
-    if (e.target.matches("[data-ctx]")) fitStrip(e.target);
-    else for (const bar of $$(".cbar", e.target)) fitCtxBar(bar);
-  }
-});
-function renderCtx(id) {
-  const L = lane(id);
-  const host = L && $("[data-ctx]", L.el);
-  if (!host) return;
-  const c = L.ctx;
-  host.hidden = !c;
-  syncShowBtn();
-  if (!c) { host.innerHTML = ""; host.removeAttribute("aria-label"); return; }
-  const miss = (c.missing || []).length;
-  const tokens = `约 ${tokText(c.total_tokens)} token${c.images ? ` · 另附 ${c.images} 张图` : ""}`;
-  // how this context was built: HPIC 1.0 processed everything it was sent, HPIC 2.0 decrypted only the hits
-  const src = ctxSource(L);
-  const badge = src ? `<em class="ctx__src ctx__src--${esc(id)}" title="${esc(src.text)}"><span class="l">${esc(src.long)}</span><span class="s">${esc(src.short)}</span></em>` : "";
-  host.innerHTML = `<div class="ctx__head"><span class="ctx__title">${ICON("layers")}模型上下文</span><span class="ctx__sum">${esc(ctxRecords(c))}</span><span class="ctx__tok">${esc(tokens)}</span>${badge}${miss ? `<em class="ctx__miss">缺 ${miss} 台设备的数据</em>` : ""}</div>${ctxBar(c)}<span class="ctx__open">查看${ICON("chevron-right")}</span>`;
-  host.setAttribute("aria-label", `模型上下文：${ctxRecords(c)}，${tokens}${src ? `，${src.text}` : ""}${miss ? `，缺 ${miss} 台设备的数据` : ""}。查看发给模型的完整内容`);
-  host.title = "查看发给模型的完整上下文";
-  fitStrip(host);
-}
-// the panel's text: evidence numbers, device headings and the missing-data line stand out
-const ctxText = (text) => esc(text)
-  .replace(/^(\[\d+\])/gm, `<b class="ctxv__n">$1</b>`)
-  .replace(/^(【[^】\n]+】)$/gm, `<b class="ctxv__h">$1</b>`)
-  .replace(/本次没有收到这台设备的数据。?/g, (m) => `<strong class="miss">${m}</strong>`);
-function openCtx(laneId) {
-  const L = lane(laneId);
-  const c = L?.ctx;
-  if (!c) return;
-  const tag = LANE_TAG[laneId] || laneId;
-  const miss = (c.missing || []).length;
-  const sec = (s) => {
-    const d = deviceOf(s.device);
-    const name = `${d.label} · ${s.kind_label || kindOf(d.kind).label}`;
-    const meta = s.missing ? "缺失：本次没有收到这台设备的数据"
-      : `${recCount(d.kind, s.records)} · 约 ${tokText(s.tokens)} token${s.images ? ` · 另附 ${s.images} 张图` : ""}`;
-    const pics = s.images ? `<p class="ctxv__note">${ICON("image")}照片按编号紧跟在各自的描述之后发给模型；token 估算不含图片。</p>` : "";
-    return `<details class="ctxv__sec${s.missing ? " ctxv__sec--miss" : ` dev--${esc(s.device)}`}" open><summary><i class="ctxv__sw"></i>${ICON(d.icon)}<b>${esc(name)}</b><em>${esc(meta)}</em></summary><pre>${s.text ? ctxText(s.text) : `<span class="muted">（没有检索到相关记录）</span>`}</pre>${pics}</details>`;
-  };
-  $("#ctxpanel-title").innerHTML = `${ICON("layers")}<span>模型上下文</span><em class="ctxp__lane ctxp__lane--${esc(laneId)}">${esc(tag)}</em>`;
-  const body = $("#ctxpanel-body");
-  body.innerHTML = `<div class="ctxv">
-    <p class="ctxv__tee">${ICON("shield-check")}<span>这份上下文在 ${esc(tag)} 的机密计算环境（TEE）内组装，只交给模型作答，回答完成后即丢弃。</span></p>
-    <div class="ctxv__sum"><b>约 ${tokText(c.total_tokens)}</b><span>token</span><em>${esc(ctxRecords(c))} · ${(c.sections || []).length} 台设备${miss ? ` · <strong class="miss">缺 ${miss} 台设备的数据</strong>` : ""}${c.images ? ` · 另附 ${c.images} 张图` : ""}</em></div>
-    ${ctxBar(c, " cbar--lg")}
-    <details class="ctxv__sec ctxv__sec--sys"><summary>${ICON("file-text")}<b>系统指令</b><em>约 ${tokText(c.system_tokens)} token</em></summary><pre>${esc(c.system)}</pre></details>
-    <p class="ctxv__intro">${esc(c.intro)}</p>
-    ${(c.sections || []).map(sec).join("")}
-    <section class="ctxv__sec ctxv__sec--q"><div class="ctxv__qh">${ICON("sparkles")}<b>问题</b></div><pre>${ctxText(c.question)}</pre></section>
-    <p class="ctxv__foot">token 数为估算值${c.images ? "，不含图片" : ""}</p>
-  </div>`;
-  body.scrollTop = 0;
-  ctxPanel.at = performance.now();
-  $("#drawer").classList.remove("on");
-  $("#ctxpanel").dataset.lane = laneId;
-  $("#ctxpanel").classList.add("on");
-  $("#ctxpanel").setAttribute("aria-hidden", "false");
-  $("#scrim").classList.add("on");
-  fitCtxBar($(".cbar", body));
-}
+function closeDrawer() { $("#drawer").classList.remove("on"); $("#scrim").classList.remove("on"); }
 
 // ------------------------------------------------------------------ 一次提问的传输上下文 (the 传输上下文 button)
 // What each lane moves for one question, HPIC 1.0 left and HPIC 2.0 right. HPIC 1.0 keeps no data, so every device's
@@ -1824,17 +1668,19 @@ function openCtx(laneId) {
 // /api/status's (each device's data at rest).
 const cshow = { open: false, timers: [], raf: 0, data: null };
 const rolls = new Map(); // byte counters rolling to their next value: element → {from, to, t0, ms}
+// 单端问答: the device whose data the question is about
+const askedDevice = () => state.run?.device || deviceFor(state.run?.kind || "mail");
+// the view opens once both lanes have their evidence: each lane's data has moved by then
+const showReady = () => !!(lane("plain")?.xfer?.ready && lane("v2")?.xfer?.ready);
 function syncShowBtn() {
   const btn = $("#ctxshow-btn");
   if (!btn) return;
-  btn.disabled = !(lane("plain")?.ctx && lane("v2")?.ctx);
+  btn.disabled = !showReady();
   btn.title = btn.disabled ? "提问后，可以看两边这次的传输上下文" : "看两边这次的传输上下文";
 }
-// what a lane moved, read off its events as they arrive (cleared with the lanes); the strip's source badge reads the
-// records each lane went through from here too
+// what a lane moved, read off its events as they arrive (cleared with the lanes)
 function noteXfer(L, ev) {
   const x = (L.xfer ||= { dev: {}, order: [], hits: [], t: {}, last: 0 });
-  const asked = () => state.run?.device || deviceFor(state.run?.kind || "mail");
   switch (ev.type) {
     case "stage":
       if (ev.stage === "upload" && ev.state === "start") x.t.up0 = ev.t;
@@ -1842,7 +1688,7 @@ function noteXfer(L, ev) {
       else if (ev.stage === "request" && ev.state === "start") { x.t.req = ev.t; x.req = ev.edge_up; }
       break;
     case "upload": { // cumulative edge_up per batch; 多端协同 names the device of each batch
-      const d = ev.device || (L.multi ? null : asked());
+      const d = ev.device || (L.multi ? null : askedDevice());
       if (d) {
         if (!x.order.includes(d)) x.order.push(d);
         x.dev[d] = (x.dev[d] || 0) + Math.max(0, (ev.edge_up || 0) - x.last);
@@ -1852,20 +1698,18 @@ function noteXfer(L, ev) {
       break;
     }
     case "sealed": x.req = ev.bytes; break;
-    case "search": // 单端问答, HPIC 1.0: every record it was sent goes through its search
-      if (L.id === "plain") x.scanned = ev.scanned;
-      break;
     case "hpis": // 单端问答: HPIC 2.0 ⇄ HPIS
-      x.hits.push({ device: asked(), up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
+      x.hits.push({ device: askedDevice(), up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
       x.t.hpis = ev.t;
       break;
-    case "device_search": // 多端协同: HPIC 2.0's search per device in HPIS, HPIC 1.0's in what it was sent
-      if (L.id !== "v2") { (x.scan ||= {})[ev.device] = ev.scanned ?? ev.records ?? 0; break; }
+    case "device_search": // 多端协同: HPIC 2.0's search per device in HPIS
+      if (L.id !== "v2") break;
       x.hits.push({ device: ev.device, up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
       x.t.hpis = ev.t;
       break;
-    case "decrypt": // HPIC 2.0 opens only the hits HPIS returned
-      if (L.id === "v2") x.opened = ev.rows;
+    case "evidence":
+      x.ready = true;
+      syncShowBtn();
       break;
     case "finish": x.final = { up: ev.edge_up, down: ev.edge_down }; break;
   }
@@ -1882,8 +1726,7 @@ function xferData() {
   const P = lane("plain"), V = lane("v2");
   const blank = { dev: {}, order: [], hits: [], t: {} };
   const px = P.xfer || blank, vx = V.xfer || blank;
-  const order = []; // the question's devices in the prompt's order (the same in both lanes)
-  for (const L of [V, P]) for (const s of L.ctx.sections || []) if (!order.includes(s.device)) order.push(s.device);
+  const order = P.multi ? state.run?.devices || DEVICE_ORDER : [askedDevice()]; // the question's devices, in the plan's order
   const route = !P.multi ? "single" : state.run?.route === "direct" ? "direct" : "phone";
   const devs = order.map((d) => ({
     d,
@@ -1896,7 +1739,7 @@ function xferData() {
   const req = vx.req ?? vx.final?.up ?? 0, hpisUp = sumOf(vx.hits, "up"), hpisDown = sumOf(vx.hits, "down");
   const span = (a, b) => (a != null && b != null ? Math.max(0, b - a) : null);
   return {
-    P, V, devs, route, plainUp, req, hpisUp, hpisDown, rows: sumOf(vx.hits, "rows"),
+    devs, route, plainUp, req, hpisUp, hpisDown, rows: sumOf(vx.hits, "rows"),
     v2Total: req + hpisUp + hpisDown,
     plainMs: span(px.t.up0, px.t.up1), v2Ms: span(vx.t.req, vx.t.hpis),
     terminal: route === "direct" ? state.run?.hpic1?.[0] || px.order[0] || "phone" : "phone",
@@ -2090,7 +1933,7 @@ function endShow() {
   $("[data-conc]", body).classList.add("in");
 }
 function openShow() {
-  if (cshow.open || !lane("plain")?.ctx || !lane("v2")?.ctx) return;
+  if (cshow.open || !showReady()) return;
   closeDrawer();
   cshow.open = true;
   const el = $("#cshow");
@@ -3009,7 +2852,6 @@ function init() {
   $("#lanes").addEventListener("click", (e) => {
     const laneEl = e.target.closest(".lane");
     if (!laneEl) return;
-    if (e.target.closest("[data-ctx]")) { openCtx(laneEl.dataset.lane); return; }
     const c = e.target.closest(".cite");
     if (c) {
       const n = Number(c.dataset.n), ev = lane(laneEl.dataset.lane)?.evidence || [];
@@ -3020,19 +2862,8 @@ function init() {
     const item = e.target.closest("[data-evlist] [data-i]");
     if (item) openEvidence(laneEl.dataset.lane, Number(item.dataset.i));
   });
-  // the context strip from the keyboard (Enter here must not start a run)
-  $("#lanes").addEventListener("keydown", (e) => {
-    const strip = e.target.closest?.("[data-ctx]");
-    if (!strip || (e.key !== "Enter" && e.key !== " ")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    openCtx(strip.closest(".lane").dataset.lane);
-  });
   $("#drawer-close").addEventListener("click", closeDrawer);
-  $("#ctxpanel-close").addEventListener("click", closeDrawer);
-  ctxFit.observe($("#ctxpanel-body"));
-  // the second click of a double click on the strip lands on the scrim: it does not close the panel at once
-  $("#scrim").addEventListener("click", () => { if (performance.now() - ctxPanel.at > 400) closeDrawer(); });
+  $("#scrim").addEventListener("click", closeDrawer);
   $$(".drawer__seg button").forEach((b) => b.addEventListener("click", () => {
     $$(".drawer__seg button").forEach((x) => x.classList.toggle("active", x === b));
     if (b.dataset.view === "cipher") cipherView(); else $("#drawer-body").innerHTML = drawer.plain;
@@ -3041,7 +2872,7 @@ function init() {
   $("#verdict-close").addEventListener("click", () => { $("#verdict").classList.remove("on"); document.body.classList.remove("scoreboard"); });
   $("#lanes").addEventListener("dblclick", () => document.body.classList.toggle("results"));
   $("#spy-q").addEventListener("keydown", (e) => { if (e.key === "Enter") spy(); });
-  // 模型拿到的上下文: the button (Enter on it opens the view, it does not start a run) and the view's controls
+  // 一次提问的传输上下文: the button (Enter on it opens the view, it does not start a run) and the view's controls
   $("#ctxshow-btn").addEventListener("click", openShow);
   $("#ctxshow-btn").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); });
   $("#cshow-close").addEventListener("click", closeShow);
