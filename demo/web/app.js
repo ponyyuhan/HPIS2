@@ -659,6 +659,7 @@ function resetLanes() {
     L.up = null;
     L.missing = null;
     L.ctx = null;
+    L.xfer = null;
     renderCtx(L.id);
     L.el.classList.remove("running", "done", "halted");
     for (const li of $$(".rail li", L.el)) {
@@ -966,6 +967,7 @@ function handle(ev, question) {
   const L = id ? lane(id) : null;
   const t = ev.t;
   if (id && !L) return;
+  if (L) noteXfer(L, ev); // for 一次提问传输了多少数据
   const unit = kindOf(state.run?.kind).unit;
   switch (ev.type) {
     case "plan": {
@@ -1768,198 +1770,338 @@ function openCtx(laneId) {
   fitCtxBar($(".cbar", body));
 }
 
-// ------------------------------------------------------------------ 模型拿到的上下文 (the 上下文 button)
-// A full-screen view of what each lane's model was given, HPIC 1.0 left and HPIC 2.0 right, played in step:
-// the instructions slide into each context window; then, device by device in the prompt's order, the records the
-// model saw (the lane's evidence) fly from the device into the window and settle into its section while the token
-// meter grows, or a device the lane did not receive greys out and a red block says so; the question comes last
-// and the window goes to the model. Sections, tokens and missing devices are the lanes' context events (built by
-// the same code for both lanes); the meters share one scale. Reduced motion: the end state at once.
-const cshow = { open: false, timers: [], sides: [], scale: 1, single: false };
-const SHOW_CARDS = 6; // record cards per device; more records: five cards and a 「+N 条」 card
-const FLY_MS = 480, CARD_GAP_MS = 100; // a stream of cards; one device alone gets a slower, wider-spaced one
+// ------------------------------------------------------------------ 一次提问传输了多少数据 (the 传输数据 button)
+// What each lane moved for this question, then what its model was given. Stage 1, side by side: HPIC 1.0 keeps no
+// data, so every device's data it gets streams from the terminal down a thick pipe into it while a counter rolls up to
+// the run's upload; HPIC 2.0's data already sits encrypted in HPIS and stays there: a small sealed request goes to
+// HPIC 2.0, the search goes to HPIS and only the hits come back. One linear scale then sets the two totals side by
+// side. Stage 2 fills each lane's context window (tokens), HPIC 1.0's missing devices in red. The end keeps each
+// lane's bytes and tokens and one conclusion line written from the run. Every number is this run's (its upload,
+// missing, sealed, hpis, device_search, finish and context events) or /api/status's (each device's data at rest).
+const cshow = { open: false, timers: [], raf: 0, data: null };
+const rolls = new Map(); // byte counters rolling to their next value: element → {from, to, t0, ms}
 const spaced = (s) => (/^[\x21-\x7e]+$/.test(s) ? ` ${s} ` : s); // 「未收到 PC 的数据」, 「未收到手表的数据」
 function syncShowBtn() {
   const btn = $("#ctxshow-btn");
   if (!btn) return;
   btn.disabled = !(lane("plain")?.ctx && lane("v2")?.ctx);
-  btn.title = btn.disabled ? "提问后，可以看两边各自交给模型的上下文" : "看两边各自交给模型的上下文";
+  btn.title = btn.disabled ? "提问后，可以看两边这次各传输了多少数据" : "看两边这次各传输了多少数据、模型拿到了什么";
+}
+// what a lane moved, read off its events as they arrive (cleared with the lanes)
+function noteXfer(L, ev) {
+  const x = (L.xfer ||= { dev: {}, order: [], hits: [], t: {}, last: 0 });
+  const asked = () => state.run?.device || deviceFor(state.run?.kind || "mail");
+  switch (ev.type) {
+    case "stage":
+      if (ev.stage === "upload" && ev.state === "start") x.t.up0 = ev.t;
+      else if (ev.stage === "upload" && ev.state === "end") { x.t.up1 = ev.t; x.up = ev.edge_up; }
+      else if (ev.stage === "request" && ev.state === "start") { x.t.req = ev.t; x.req = ev.edge_up; }
+      break;
+    case "upload": { // cumulative edge_up per batch; 多端协同 names the device of each batch
+      const d = ev.device || (L.multi ? null : asked());
+      if (d) {
+        if (!x.order.includes(d)) x.order.push(d);
+        x.dev[d] = (x.dev[d] || 0) + Math.max(0, (ev.edge_up || 0) - x.last);
+      }
+      x.last = ev.edge_up || x.last;
+      x.up = ev.edge_up;
+      break;
+    }
+    case "sealed": x.req = ev.bytes; break;
+    case "hpis": // 单端问答: HPIC 2.0 ⇄ HPIS
+      x.hits.push({ device: asked(), up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
+      x.t.hpis = ev.t;
+      break;
+    case "device_search": // 多端协同: one search per device in HPIS (HPIC 1.0's are in what it was sent)
+      if (L.id !== "v2") break;
+      x.hits.push({ device: ev.device, up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
+      x.t.hpis = ev.t;
+      break;
+    case "finish": x.final = { up: ev.edge_up, down: ev.edge_down }; break;
+  }
+}
+// 417 MB, 19 MB, 53 KB, 5.4 KB: whole numbers from 10 up
+function sizeText(n) {
+  if (!(n > 0)) return "0 B";
+  for (const [u, f] of [["GB", 1e9], ["MB", 1e6], ["KB", 1e3]]) if (n >= f) { const v = n / f; return `${v >= 10 ? Math.round(v) : +v.toFixed(1)} ${u}`; }
+  return `${Math.round(n)} B`;
+}
+// 「少约 7,900 倍」: two significant figures, 万 from ten thousand
+function timesText(r) {
+  if (r < 10) return `${+r.toFixed(1)}`;
+  const step = Math.pow(10, Math.floor(Math.log10(r)) - 1), v = Math.round(r / step) * step;
+  return v >= 1e4 ? `${+(v / 1e4).toFixed(v >= 1e5 ? 0 : 1)} 万` : intText(v);
+}
+const sumOf = (xs, k) => xs.reduce((a, x) => a + (x[k] || 0), 0);
+// the question's numbers per lane
+function xferData() {
+  const P = lane("plain"), V = lane("v2");
+  const blank = { dev: {}, order: [], hits: [], t: {} };
+  const px = P.xfer || blank, vx = V.xfer || blank;
+  const order = []; // the question's devices in the prompt's order (the same in both lanes)
+  for (const L of [V, P]) for (const s of L.ctx.sections || []) if (!order.includes(s.device)) order.push(s.device);
+  const route = !P.multi ? "single" : state.run?.route === "direct" ? "direct" : "phone";
+  const devs = order.map((d) => ({
+    d,
+    sent: px.dev[d] || 0, // what HPIC 1.0 received of it this time
+    got: px.order.includes(d),
+    rest: deviceOf(d).bytes || px.dev[d] || 0, // the device's data at rest (encrypted in HPIS for HPIC 2.0)
+    hits: vx.hits.filter((h) => h.device === d).reduce((a, h) => a + h.rows, 0),
+  }));
+  const plainUp = px.final?.up ?? px.up ?? sumOf(devs, "sent");
+  const req = vx.req ?? vx.final?.up ?? 0, hpisUp = sumOf(vx.hits, "up"), hpisDown = sumOf(vx.hits, "down");
+  const span = (a, b) => (a != null && b != null ? Math.max(0, b - a) : null);
+  return {
+    P, V, order, devs, route, plainUp, req, hpisUp, hpisDown, rows: sumOf(vx.hits, "rows"),
+    v2Total: req + hpisUp + hpisDown,
+    plainMs: span(px.t.up0, px.t.up1), v2Ms: span(vx.t.req, vx.t.hpis),
+    terminal: route === "direct" ? state.run?.hpic1?.[0] || px.order[0] || "phone" : "phone",
+    max: Math.max(1, ...devs.map((r) => Math.max(r.rest, r.sent))),
+    scen: route === "single" ? null : scenarios().find((x) => x.id === state.run?.scen)?.label || "",
+    missing: (P.ctx.missing || []).length,
+  };
+}
+// one line from the run: what moved and what the model got
+function xferConclusion(D) {
+  const pUp = sizeText(D.plainUp), vUp = sizeText(D.v2Total);
+  const tP = D.P.ctx.total_tokens || 0, tV = D.V.ctx.total_tokens || 0;
+  let head = `HPIC 1.0 每次上传 ${pUp}`;
+  if (D.route === "direct") head = `HPIC 1.0 只上传了${deviceOf(D.terminal).label}的 ${pUp}`;
+  else if (D.route === "single") head = `HPIC 1.0 每次上传全部${kindOf(deviceOf(D.devs[0]?.d).kind).noun} ${pUp}`;
+  if (D.missing) return `${head}，上下文缺 ${D.missing} 台设备；HPIC 2.0 只传 ${vUp}，上下文完整`;
+  const same = Math.abs(tP - tV) <= 0.05 * Math.max(tP, tV, 1);
+  return `${head}，HPIC 2.0 只传 ${vUp}；模型拿到的上下文${same ? `一样（约 ${tokText(tV)} token）` : `相近（约 ${tokText(tP)} / ${tokText(tV)} token）`}`;
+}
+// a device's data as a bar on the scale shared by both panels
+function xferRow(D, r, bytes, note, cls = "") {
+  const d = deviceOf(r.d), K = kindOf(d.kind);
+  const w = Math.max(1.2, (100 * bytes) / D.max);
+  return `<div class="xdev dev--${esc(r.d)}${cls}" data-dev="${esc(r.d)}"><span class="xdev__name">${ICON(d.icon)}${esc(d.label)}<small>${esc(K.short)}</small></span><span class="xdev__track"><i style="width:${w.toFixed(2)}%"></i></span><span class="xdev__size">${note}</span><em class="xdev__tag" data-tag></em></div>`;
+}
+function xferPlainHtml(D) {
+  const term = deviceOf(D.terminal);
+  const sub = D.route === "direct" ? "直接上传" : D.route === "single" && D.devs[0]?.d === "phone" ? "终端" : "含同步来的数据";
+  const rows = D.devs.map((r) => (r.got ? xferRow(D, r, r.sent, esc(sizeText(r.sent))) : xferRow(D, r, r.rest, "未上传", " off"))).join("");
+  return `<section class="xflow xflow--plain" data-side="plain">
+    <header class="xflow__head"><span class="xtag">${ICON("cloud-upload")}HPIC 1.0</span>${D.scen ? `<span class="xscen">${esc(D.scen)}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 不保存数据</span></header>
+    <div class="xmap">
+      <div class="xnode">${ICON(term.icon)}<b>${esc(term.label)}</b><small>${esc(sub)}</small></div>
+      <div class="xpipe" data-pipe><i class="xpipe__flow"></i><span class="xpipe__label" data-pipelabel></span></div>
+      <div class="xnode xnode--dst">${ICON("cpu")}<b>HPIC 1.0</b><small data-recv>机密计算平台</small></div>
+      <div class="xbox"><div class="xbox__head">${ICON("layers")}<span>这次提问要上传的数据</span></div>${rows}</div>
+    </div>
+    <div class="xflow__foot"><b class="xcount" data-count>0 B</b><span class="xcap">每次提问都要上传全部数据</span><span class="xtime" data-time></span></div>
+  </section>`;
+}
+function xferV2Html(D) {
+  const rows = D.devs.map((r) => xferRow(D, r, r.rest, esc(sizeText(r.rest)))).join("");
+  return `<section class="xflow xflow--v2" data-side="v2">
+    <header class="xflow__head"><span class="xtag">${ICON("shield-check")}HPIC 2.0</span>${D.scen ? `<span class="xscen">场景三</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 数据在 HPIS</span></header>
+    <div class="xmap">
+      <div class="xnode">${ICON("smartphone")}<b>手机</b><small>终端</small></div>
+      <div class="xlink"><i class="xpkt" data-pkt="req"></i><span class="xlink__label" data-reqlabel>密封请求 ${esc(sizeText(D.req))}</span></div>
+      <div class="xnode xnode--dst">${ICON("cpu")}<b>HPIC 2.0</b><small>机密计算平台</small></div>
+      <div class="xbox xbox--vault"><i class="xdrop"><i class="xpkt" data-pkt="out"></i><i class="xpkt" data-pkt="back"></i></i><div class="xbox__head">${ICON("database")}<span>已加密存在 HPIS · 提问时不动</span><span class="xbox__io" data-io></span></div>${rows}</div>
+    </div>
+    <div class="xflow__foot"><b class="xcount" data-count>0 B</b><span class="xcap">数据已在 HPIS，只传请求和命中的密文</span><span class="xtime" data-time></span></div>
+  </section>`;
+}
+function xferScaleHtml(D) {
+  const top = Math.max(D.plainUp, D.v2Total, 1), w = (n) => ((100 * n) / top).toFixed(4);
+  const ratio = D.v2Total ? D.plainUp / D.v2Total : 0;
+  const bar = (id, tag, n, ms) => `<div class="xbar xbar--${id}"><span class="xbar__tag">${tag}</span><span class="xbar__track"><i data-w="${w(n)}"></i></span><b>${esc(sizeText(n))}</b><em>${ms != null ? `用时 ${esc(secsText(ms))}` : ""}</em></div>`;
+  return `<div class="xscale" data-scale>
+    <div class="xbars">${bar("plain", "HPIC 1.0", D.plainUp, D.plainMs)}${bar("v2", "HPIC 2.0", D.v2Total, D.v2Ms)}</div>
+    ${ratio >= 1.5 ? `<div class="xratio" data-ratio><span>少约</span><b>${esc(timesText(ratio))}</b><span>倍</span><small>HPIC 2.0 这次传输的数据</small></div>` : ""}
+  </div>`;
+}
+function xferCtxHtml(L, D) {
+  const c = L.ctx;
+  const sections = new Map((c.sections || []).map((s) => [s.device, s]));
+  const model = $("[data-model]", L.el)?.textContent || modelLabel();
+  const chips = [`<span class="xchip xchip--sys" data-c>${ICON("file-text")}指令<em>${tokText(c.system_tokens)}</em></span>`];
+  for (const d of D.order) {
+    const s = sections.get(d), dev = deviceOf(d);
+    chips.push(!s || s.missing
+      ? `<span class="xchip xchip--miss" data-c>${ICON("x")}未收到${esc(spaced(dev.label))}的数据</span>`
+      : `<span class="xchip dev--${esc(d)}" data-c data-tokens="${s.tokens}"><i class="xchip__sw"></i>${esc(dev.label)} · ${esc(recCount(dev.kind, s.records))}<em>${tokText(s.tokens)}</em>${s.images ? `<em>另附 ${intText(s.images)} 张图</em>` : ""}</span>`);
+  }
+  chips.push(`<span class="xchip xchip--sys" data-c>${ICON("sparkles")}问题<em>${tokText(c.question_tokens)}</em></span>`);
+  return `<section class="xctx xctx--${esc(L.id)}" data-cside="${esc(L.id)}">
+    <header class="xctx__head">${ICON("layers")}<b>模型上下文</b><i class="xmeter"><i data-meter></i></i><span class="xctx__tok">约 <b data-tok>0</b> token</span></header>
+    <div class="xctx__chips">${chips.join("")}</div>
+    <footer class="xctx__foot"><span class="xctx__model">${ICON("brain")}${esc(model)}</span><span class="xctx__send">送入模型 · 约 ${tokText(c.total_tokens)} token${c.images ? ` + ${intText(c.images)} 张图` : ""}</span><button class="xfull" type="button" data-full="${esc(L.id)}">查看全文${ICON("chevron-right")}</button></footer>
+  </section>`;
+}
+function renderShow() {
+  const D = (cshow.data = xferData());
+  $("#cshow-q").textContent = state.run?.question || $("#question").value.trim();
+  $("#cshow-body").innerHTML = `<div class="xrow">${xferPlainHtml(D)}${xferV2Html(D)}</div>
+    ${xferScaleHtml(D)}
+    <div class="xrow">${xferCtxHtml(D.P, D)}${xferCtxHtml(D.V, D)}</div>
+    <p class="xconc" data-conc>${ICON("info")}<span>${esc(xferConclusion(D))}</span></p>`;
 }
 const showAt = (ms, fn) => cshow.timers.push(setTimeout(fn, ms));
 function stopShow() {
   for (const t of cshow.timers) clearTimeout(t);
   cshow.timers = [];
-  for (const g of $$("#cshow .ccard--fly")) { for (const a of g.getAnimations()) a.cancel(); g.remove(); }
+  cancelAnimationFrame(cshow.raf);
+  cshow.raf = 0;
+  rolls.clear();
+  for (const p of $$("#cshow-body .xpkt")) for (const a of p.getAnimations()) a.cancel();
 }
-// one side: per device of the question, its section in this lane's context and the record cards to show
-function showSide(L, order, single) {
-  const sections = new Map((L.ctx.sections || []).map((s) => [s.device, s]));
-  const devs = order.map((dev) => {
-    const s = sections.get(dev) || { device: dev, missing: true, records: 0, tokens: 0 };
-    const items = s.missing ? [] : single ? L.evidence : L.evidence.filter((e) => evDevice(e) === dev);
-    const total = s.records || 0;
-    const shown = items.slice(0, total > SHOW_CARDS ? SHOW_CARDS - 1 : total);
-    return { dev, s, shown, more: Math.max(0, total - shown.length) };
-  });
-  return { id: L.id, L, c: L.ctx, devs, tokens: 0, el: null };
+// a byte counter rolls (linearly: data arrives at a steady rate) to its next value
+function rollTo(el, to, ms) {
+  if (!el) return;
+  rolls.set(el, { from: Number(el.dataset.v || 0), to, t0: performance.now(), ms: Math.max(1, ms) });
+  el.dataset.v = to;
+  if (!cshow.raf) cshow.raf = requestAnimationFrame(rollTick);
 }
-function showSideHtml(S, single, question) {
-  const { id, c, L } = S;
-  const tag = LANE_TAG[id] || id;
-  const scen = !L.multi ? "" : id === "plain" ? scenarios().find((x) => x.id === state.run?.scen)?.label || "" : "场景三";
-  const model = $("[data-model]", L.el)?.textContent || modelLabel();
-  const tiles = S.devs.map(({ dev, s }) => {
-    const d = deviceOf(dev);
-    return `<div class="cdev dev--${esc(dev)}" data-dev="${esc(dev)}"><span class="cdev__ic">${ICON(d.icon)}<em class="cdev__badge"></em></span><b>${esc(d.label)}</b><small>${esc(s.kind_label || kindOf(d.kind).label)}</small></div>`;
-  }).join("");
-  const blocks = S.devs.map(({ dev, s, shown, more }) => {
-    const d = deviceOf(dev), K = kindOf(d.kind);
-    if (s.missing) return `<div class="cblk cblk--miss" data-blk="${esc(dev)}">${ICON("x")}<span>未收到${esc(spaced(d.label))}的数据</span></div>`;
-    const cards = shown.map((e, j) => {
-      const l = recLabel(e);
-      const pic = single && e.kind === "photo" ? `<img src="${esc(e.thumb || photoUrl(e.id, "thumb"))}" alt="" decoding="async">` : "";
-      return `<span class="ccard" data-card="${j}" title="${esc(l.title)}">${pic}<time>${esc(l.date)}</time><span>${esc(l.text)}</span></span>`;
-    }).join("") + (more ? `<span class="ccard ccard--more" data-card="${shown.length}" data-more="${more}"><b>+${intText(more)}</b><span>条</span></span>` : "");
-    return `<div class="cblk cblk--dev dev--${esc(dev)}" data-blk="${esc(dev)}"><div class="cblk__head"><i class="cblk__sw"></i><b>${esc(d.label)} · ${esc(s.kind_label || K.label)}</b><span><b data-n>0</b> ${K.unit}</span><span>约 <b data-t>0</b> token</span>${s.images ? `<span>另附 ${intText(s.images)} 张图</span>` : ""}</div>${s.records ? `<div class="cblk__cards">${cards}</div>` : `<p class="cblk__none">没有检索到相关记录</p>`}</div>`;
-  }).join("");
-  const miss = S.devs.filter((D) => D.s.missing).length;
-  const verdict = miss ? `<span class="cside__verdict bad">${ICON("x")}缺 ${miss} 台设备的数据</span>`
-    : single ? `<span class="cside__verdict ok">${ICON("check")}${esc(recCount(c.kind, c.records))}</span>`
-    : `<span class="cside__verdict ok">${ICON("check")}${S.devs.length} / ${S.devs.length} 台设备</span>`;
-  return `<section class="cside cside--${esc(id)}" data-side="${esc(id)}">
-    <header class="cside__head"><span class="cside__tag">${ICON(LANES[id]?.icon || "cpu")}${esc(tag)}</span>${scen ? `<span class="cside__scen">${esc(scen)}</span>` : ""}<span class="cside__tee">${ICON("lock")}在机密计算环境内组装</span></header>
-    <div class="cdevs">${tiles}</div>
-    <div class="cwin">
-      <div class="cwin__bar"><span class="cwin__label">${ICON("layers")}上下文窗口</span><i class="cwin__meter"><i data-meter></i></i><span class="cwin__tok">约 <b data-tok>0</b> token</span></div>
-      <div class="cwin__body">
-        <div class="cblk cblk--sys">${ICON("file-text")}<b>指令</b><span>回答规则</span><span class="cblk__t">约 ${tokText(c.system_tokens)} token</span></div>
-        ${blocks}
-        <div class="cblk cblk--q">${ICON("sparkles")}<b>问题</b><span class="cblk__qt">${esc(question)}</span><span class="cblk__t">约 ${tokText(c.question_tokens)} token</span></div>
-      </div>
-    </div>
-    <div class="cmodel"><i class="cmodel__wire"><i></i><i></i><i></i></i><span class="cmodel__chip">${ICON("brain")}${esc(model)}</span><span class="cmodel__send">送入模型 · 约 ${tokText(c.total_tokens)} token${c.images ? ` + ${intText(c.images)} 张图` : ""}</span></div>
-    <footer class="cside__end">${verdict}<button class="cside__full" type="button" data-full="${esc(id)}">查看全文${ICON("chevron-right")}</button></footer>
-  </section>`;
-}
-function renderShow() {
-  const P = lane("plain"), V = lane("v2");
-  const order = []; // the prompt's device order (the same in both lanes)
-  for (const L of [V, P]) for (const s of L.ctx.sections || []) if (!order.includes(s.device)) order.push(s.device);
-  const single = !P.multi;
-  const question = state.run?.question || $("#question").value.trim();
-  Object.assign(cshow, { single, scale: Math.max(1, P.ctx.total_tokens || 0, V.ctx.total_tokens || 0) });
-  cshow.sides = [P, V].map((L) => showSide(L, order, single));
-  $("#cshow-q").textContent = question;
-  $("#cshow").classList.toggle("cshow--single", single);
-  $("#cshow-sides").innerHTML = cshow.sides.map((S) => showSideHtml(S, single, question)).join("");
-  for (const S of cshow.sides) S.el = $(`#cshow-sides [data-side="${S.id}"]`);
-}
-const tokRender = (el, v) => { el.textContent = tokText(v); };
-const numRender = (el, v) => { el.textContent = intText(Math.round(v)); };
-function showTokens(S, n) {
-  S.tokens += n;
-  tweenTo($("[data-tok]", S.el), S.tokens, tokRender, 420);
-  $("[data-meter]", S.el).style.width = `${Math.min(100, (100 * S.tokens) / cshow.scale)}%`;
-}
-// a card (or the 「+N 条」 card) has landed: the section and the window count it
-function showLand(S, blk, recs, tokens) {
-  const n = $("[data-n]", blk), t = $("[data-t]", blk);
-  if (n) tweenTo(n, Number(n.dataset.v || 0) + recs, numRender, 300);
-  if (t) tweenTo(t, Number(t.dataset.v || 0) + tokens, tokRender, 300);
-  showTokens(S, tokens);
-}
-// a copy of the card flies from the device's icon into the card's place, larger on the way so it can be read
-function showFly(tile, card, dev, ms) {
-  const from = $(".cdev__ic", tile).getBoundingClientRect(), to = card.getBoundingClientRect();
-  if (!to.width) { card.classList.add("in"); return; }
-  const ghost = card.cloneNode(true);
-  ghost.classList.add("ccard--fly", "in", `dev--${dev}`);
-  Object.assign(ghost.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
-  $("#cshow").appendChild(ghost);
-  const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-  const anim = ghost.animate([
-    { transform: `translate(${dx}px, ${dy}px) scale(.3)`, opacity: 0 },
-    { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 16}px) scale(1.3)`, opacity: 1, offset: 0.45 },
-    { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
-  ], { duration: ms, easing: "cubic-bezier(.3,.7,.2,1)" });
-  anim.onfinish = () => { ghost.remove(); card.classList.add("in"); };
-}
-// how long a device's turn takes on one side; both sides wait for the longer one
-function showDeviceMs(D, { gap, fly }) {
-  if (D.s.missing || !D.s.records) return 700;
-  const cards = D.shown.length + (D.more ? 1 : 0);
-  return 220 + (cards - 1) * gap + fly + 200;
-}
-function showDevice(S, D, t0, { gap, fly }) {
-  const tile = $(`.cdev[data-dev="${D.dev}"]`, S.el), blk = $(`[data-blk="${D.dev}"]`, S.el);
-  if (!tile || !blk) return;
-  if (D.s.missing) { // not received: the device greys out, a red block drops into the window, no tokens
-    showAt(t0, () => { tile.classList.add("off"); $(".cdev__badge", tile).innerHTML = ICON("x"); });
-    showAt(t0 + 260, () => blk.classList.add("in"));
-    return;
+function rollTick(now) {
+  for (const [el, r] of rolls) {
+    const p = Math.min(1, Math.max(0, (now - r.t0) / r.ms));
+    el.textContent = sizeText(r.from + (r.to - r.from) * p);
+    if (p >= 1) rolls.delete(el);
   }
-  showAt(t0, () => { tile.classList.add("lit"); blk.classList.add("in"); });
-  const cards = $$(".ccard", blk);
-  const per = (D.s.tokens || 0) / Math.max(1, D.s.records || 0);
-  if (!cards.length) showAt(t0 + 300, () => showLand(S, blk, 0, D.s.tokens || 0));
-  cards.forEach((card, j) => {
-    const recs = Number(card.dataset.more || 1), start = t0 + 220 + j * gap;
-    showAt(start, () => showFly(tile, card, D.dev, fly));
-    showAt(start + fly, () => showLand(S, blk, recs, per * recs));
-  });
-  const end = t0 + (cards.length ? 220 + (cards.length - 1) * gap + fly : 300);
-  showAt(end + 40, () => { tile.classList.remove("lit"); tile.classList.add("done"); $(".cdev__badge", tile).textContent = intText(D.s.records); });
+  cshow.raf = rolls.size ? requestAnimationFrame(rollTick) : 0;
+}
+function setBytes(el, n) { if (el) { el.dataset.v = n; el.textContent = sizeText(n); } }
+// a packet along its link: request (phone → HPIC 2.0), search (HPIC 2.0 → HPIS) or hits (HPIS → HPIC 2.0)
+function sendPkt(side, name, ms) {
+  const p = $(`[data-pkt="${name}"]`, side);
+  if (!p) return;
+  const box = p.parentElement.getBoundingClientRect();
+  const [axis, len] = name === "req" ? ["X", box.width] : ["Y", box.height];
+  const [a, b] = name === "back" ? [len, 0] : [0, len];
+  p.animate([
+    { transform: `translate${axis}(${a}px)`, opacity: 0 },
+    { opacity: 1, offset: 0.15 },
+    { opacity: 1, offset: 0.85 },
+    { transform: `translate${axis}(${b}px)`, opacity: 0 },
+  ], { duration: ms, easing: "ease-in-out" });
+}
+function ctxMeter(sec, tokens, scale) {
+  tweenTo($("[data-tok]", sec), tokens, (el, v) => { el.textContent = tokText(v); }, 300);
+  $("[data-meter]", sec).style.width = `${Math.min(100, (100 * tokens) / scale)}%`;
 }
 function playShow() {
   stopShow();
   renderShow();
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { endShow(); return; }
-  const sides = cshow.sides;
-  const pace = cshow.single ? { gap: CARD_GAP_MS * 2.4, fly: FLY_MS * 1.3 } : { gap: CARD_GAP_MS, fly: FLY_MS };
-  let t = 350;
-  showAt(t, () => sides.forEach((S) => { $(".cblk--sys", S.el).classList.add("in"); showTokens(S, S.c.system_tokens || 0); }));
-  t += 650;
-  sides[0].devs.forEach((_, i) => {
-    sides.forEach((S) => showDevice(S, S.devs[i], t, pace));
-    t += Math.max(...sides.map((S) => showDeviceMs(S.devs[i], pace)));
+  const D = cshow.data, body = $("#cshow-body");
+  const P = $('[data-side="plain"]', body), V = $('[data-side="v2"]', body);
+  const t0 = 300;
+  // HPIC 2.0, about 1.4 s: the sealed request, the search into HPIS, the hits back; the HPIS rows never move
+  const REQ = 520, OUT = 380, BACK = 480, vEnd = t0 + REQ + OUT + BACK;
+  showAt(t0, () => { V.classList.add("live"); $("[data-reqlabel]", V).classList.add("in"); sendPkt(V, "req", REQ); rollTo($("[data-count]", V), D.req, REQ); });
+  showAt(t0 + REQ, () => {
+    $("[data-io]", V).textContent = `↓ 密态检索 ${sizeText(D.hpisUp)}`;
+    sendPkt(V, "out", OUT);
+    rollTo($("[data-count]", V), D.req + D.hpisUp, OUT);
   });
-  showAt(t, () => sides.forEach((S) => { $(".cblk--q", S.el).classList.add("in"); showTokens(S, S.c.question_tokens || 0); }));
-  t += 700;
-  // sent: the meter settles on the context's total (it also counts the short 「本次没有收到这台设备的数据」 lines)
-  showAt(t, () => sides.forEach((S) => {
-    $(".cwin", S.el).classList.add("glow");
-    $(".cmodel", S.el).classList.add("go");
-    const rest = (S.c.total_tokens || 0) - S.tokens;
-    if (Math.abs(rest) >= 0.5) showTokens(S, rest);
-  }));
-  showAt(t + 550, () => sides.forEach((S) => { $(".cwin", S.el).classList.add("sent"); $(".cmodel", S.el).classList.add("on"); }));
-  showAt(t + 1000, () => sides.forEach((S) => $(".cside__end", S.el).classList.add("in")));
+  showAt(t0 + REQ + OUT, () => {
+    $("[data-io]", V).textContent = `↓ 密态检索 ${sizeText(D.hpisUp)} · ↑ ${intText(D.rows)} 条命中密文 ≈${sizeText(D.hpisDown)}`;
+    sendPkt(V, "back", BACK);
+    rollTo($("[data-count]", V), D.v2Total, BACK);
+  });
+  showAt(vEnd, () => {
+    V.classList.replace("live", "done");
+    for (const r of D.devs) if (r.hits) $(`[data-dev="${r.d}"] [data-tag]`, V).textContent = `命中 ${intText(r.hits)}`;
+    if (D.v2Ms != null) $("[data-time]", V).textContent = `✓ 完成 · 用时 ${secsText(D.v2Ms)}`;
+  });
+  // HPIC 1.0: the stream, device after device, each as long as its share of the bytes (at least a moment);
+  // as long overall as the real times compare (its upload took ~20× longer than HPIC 2.0's round trip here)
+  const sent = D.devs.filter((r) => r.got && r.sent > 0), total = sumOf(sent, "sent") || 1;
+  const ratioT = D.plainMs && D.v2Ms ? D.plainMs / D.v2Ms : 3;
+  const stream = Math.min(4600, Math.max(900, (vEnd - t0) * ratioT));
+  let t = t0, acc = 0;
+  showAt(t0, () => { P.classList.add("live"); $("[data-recv]", P).textContent = "接收中…"; });
+  sent.forEach((r, i) => {
+    const ms = Math.max(420, (stream * r.sent) / total);
+    acc += r.sent;
+    const to = i === sent.length - 1 ? D.plainUp : (D.plainUp * acc) / total;
+    showAt(t, () => {
+      const pipe = $("[data-pipe]", P);
+      pipe.className = `xpipe on dev--${r.d}`;
+      $("[data-pipelabel]", P).textContent = `${deviceOf(r.d).label} · ${sizeText(r.sent)}`;
+      $(`[data-dev="${r.d}"]`, P).classList.add("live");
+      rollTo($("[data-count]", P), to, ms);
+    });
+    showAt(t + ms, () => { const row = $(`[data-dev="${r.d}"]`, P); row.classList.replace("live", "sent"); $("[data-tag]", row).textContent = "已上传"; });
+    t += ms;
+  });
+  const pEnd = t;
+  showAt(pEnd, () => {
+    $("[data-pipe]", P).classList.remove("on");
+    $("[data-pipelabel]", P).textContent = "";
+    P.classList.replace("live", "done");
+    $("[data-recv]", P).textContent = `已接收 ${sizeText(D.plainUp)}`;
+    setBytes($("[data-count]", P), D.plainUp);
+    if (D.plainMs != null) $("[data-time]", P).textContent = `用时 ${secsText(D.plainMs)}`;
+  });
+  // the shared linear scale: HPIC 1.0 full width, HPIC 2.0 a sliver
+  const t1 = Math.max(pEnd, vEnd) + 250;
+  showAt(t1, () => { const sc = $("[data-scale]", body); sc.classList.add("in"); for (const i of $$("[data-w]", sc)) i.style.width = `${i.dataset.w}%`; });
+  showAt(t1 + 750, () => $("[data-ratio]", body)?.classList.add("in"));
+  // stage 2: the context windows, block by block, in step
+  const t2 = t1 + 1100, STEP = 300;
+  const sides = $$("[data-cside]", body), scale = Math.max(1, D.P.ctx.total_tokens || 0, D.V.ctx.total_tokens || 0);
+  showAt(t2, () => sides.forEach((s) => s.classList.add("in")));
+  const n = Math.max(...sides.map((s) => $$("[data-c]", s).length));
+  for (let i = 0; i < n; i++) {
+    showAt(t2 + 200 + i * STEP, () => sides.forEach((s) => {
+      const chip = $$("[data-c]", s)[i];
+      if (!chip) return;
+      chip.classList.add("in");
+      const sum = $$("[data-c].in", s).reduce((a, c) => a + chipTokens(c, s), 0);
+      ctxMeter(s, sum, scale);
+    }));
+  }
+  const t3 = t2 + 200 + n * STEP + 150;
+  showAt(t3, () => sides.forEach((s) => { s.classList.add("sent"); ctxMeter(s, ctxOf(s).total_tokens || 0, scale); }));
+  showAt(t3 + 650, () => { $("[data-conc]", body).classList.add("in"); body.classList.add("end"); });
+}
+const ctxOf = (sec) => lane(sec.dataset.cside)?.ctx || {};
+// a chip's tokens: its section's, or the instructions' / question's (a missing device adds none here; its line is
+// counted in when the window is sent, as part of the total)
+function chipTokens(chip, sec) {
+  if (chip.dataset.tokens) return Number(chip.dataset.tokens);
+  if (!chip.classList.contains("xchip--sys")) return 0;
+  const c = ctxOf(sec), chips = $$(".xchip--sys", sec);
+  return chip === chips[0] ? c.system_tokens || 0 : c.question_tokens || 0;
 }
 function endShow() {
-  for (const S of cshow.sides) {
-    for (const D of S.devs) {
-      const tile = $(`.cdev[data-dev="${D.dev}"]`, S.el), blk = $(`[data-blk="${D.dev}"]`, S.el);
-      if (!tile || !blk) continue;
-      blk.classList.add("in");
-      if (D.s.missing) { tile.classList.add("off"); $(".cdev__badge", tile).innerHTML = ICON("x"); continue; }
-      tile.classList.add("done");
-      $(".cdev__badge", tile).textContent = intText(D.s.records);
-      for (const card of $$(".ccard", blk)) card.classList.add("in");
-      for (const [sel, v, f] of [["[data-n]", D.s.records, intText], ["[data-t]", D.s.tokens, tokText]]) {
-        const el = $(sel, blk);
-        if (el) { el.textContent = f(v || 0); el.dataset.v = v || 0; }
-      }
-    }
-    for (const b of $$(".cblk--sys, .cblk--q", S.el)) b.classList.add("in");
-    S.tokens = S.c.total_tokens || 0;
-    const tok = $("[data-tok]", S.el);
-    tok.textContent = tokText(S.tokens);
-    tok.dataset.v = S.tokens;
-    $("[data-meter]", S.el).style.width = `${Math.min(100, (100 * S.tokens) / cshow.scale)}%`;
-    $(".cwin", S.el).classList.add("sent");
-    $(".cmodel", S.el).classList.add("on");
-    $(".cside__end", S.el).classList.add("in");
+  const D = cshow.data, body = $("#cshow-body");
+  const P = $('[data-side="plain"]', body), V = $('[data-side="v2"]', body);
+  for (const r of D.devs) {
+    const row = $(`[data-dev="${r.d}"]`, P);
+    if (r.got && row) { row.classList.add("sent"); $("[data-tag]", row).textContent = "已上传"; }
+    if (r.hits) $(`[data-dev="${r.d}"] [data-tag]`, V).textContent = `命中 ${intText(r.hits)}`;
   }
+  P.classList.add("done");
+  V.classList.add("done");
+  $("[data-recv]", P).textContent = `已接收 ${sizeText(D.plainUp)}`;
+  setBytes($("[data-count]", P), D.plainUp);
+  setBytes($("[data-count]", V), D.v2Total);
+  if (D.plainMs != null) $("[data-time]", P).textContent = `用时 ${secsText(D.plainMs)}`;
+  if (D.v2Ms != null) $("[data-time]", V).textContent = `✓ 完成 · 用时 ${secsText(D.v2Ms)}`;
+  $("[data-reqlabel]", V).classList.add("in");
+  $("[data-io]", V).textContent = `↓ 密态检索 ${sizeText(D.hpisUp)} · ↑ ${intText(D.rows)} 条命中密文 ≈${sizeText(D.hpisDown)}`;
+  const sc = $("[data-scale]", body);
+  sc.classList.add("in");
+  for (const i of $$("[data-w]", sc)) i.style.width = `${i.dataset.w}%`;
+  $("[data-ratio]", body)?.classList.add("in");
+  const scale = Math.max(1, D.P.ctx.total_tokens || 0, D.V.ctx.total_tokens || 0);
+  for (const s of $$("[data-cside]", body)) {
+    s.classList.add("in", "sent");
+    for (const c of $$("[data-c]", s)) c.classList.add("in");
+    const tok = $("[data-tok]", s), total = ctxOf(s).total_tokens || 0;
+    tok.textContent = tokText(total);
+    tok.dataset.v = total;
+    $("[data-meter]", s).style.width = `${Math.min(100, (100 * total) / scale)}%`;
+  }
+  $("[data-conc]", body).classList.add("in");
+  body.classList.add("end");
 }
 function openShow() {
   if (cshow.open || !lane("plain")?.ctx || !lane("v2")?.ctx) return;
@@ -1979,7 +2121,7 @@ function closeShow() {
   closeDrawer();
   const el = $("#cshow");
   el.classList.remove("on");
-  setTimeout(() => { if (!cshow.open) { el.hidden = true; $("#cshow-sides").innerHTML = ""; } }, 260);
+  setTimeout(() => { if (!cshow.open) { el.hidden = true; $("#cshow-body").innerHTML = ""; } }, 260);
 }
 
 // ------------------------------------------------------------------ cloud view
