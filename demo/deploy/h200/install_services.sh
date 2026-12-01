@@ -8,8 +8,8 @@
 #   ./install_services.sh --native-models  # plus vLLM servers (serve.sh --native)
 #   ./install_services.sh --uninstall
 #
-# It also sets up the second page (two_ports.sh): hpis2-demo's port shows 多端协同 without 场景二,
-# hpis2-demo-full on HPIS_DEMO_FULL_PORT [8782] the full page with the answers as the model wrote them.
+# It also sets up the second page (two_ports.sh): hpis2-demo's port shows 多端协同 with 单设备直传 only
+# (models answering on their own there), hpis2-demo-full on HPIS_DEMO_FULL_PORT [8782] the full page.
 #
 # The demo service takes its model settings from the current shell:
 #   HPIS_LLM_BACKEND (ollama | h200 | openrouter), HPIS_LLM_QWEN_MODEL, HPIS_LLM_GEMMA_MODEL,
@@ -316,7 +316,7 @@ fi
 echo "settings:  $envfile"
 echo "check:     $here/check.sh"
 echo
-"$here/two_ports.sh"  # page 1 without 场景二, page 2 (HPIS_DEMO_FULL_PORT, 8782) the full page
+"$here/two_ports.sh"  # page 1: 单设备直传 only; page 2 (HPIS_DEMO_FULL_PORT, 8782): the full page
 echo
 if $lan; then
   echo "page:      http://$(hostname -I 2>/dev/null | awk '{print $1}'):$port   (anyone on the intranet can open it)"

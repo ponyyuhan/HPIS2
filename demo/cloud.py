@@ -408,7 +408,7 @@ def make_cloud_app():
             session.release()  # the uploaded data is no longer needed
             if payload.get("generate", True):
                 stream = generate(payload["question"], evidence, payload.get("model", config.DEFAULT_MODEL),
-                                  kind="multi", devices=scope)
+                                  kind="multi", devices=scope, natural=bool(payload.get("natural")))
                 async with contextlib.aclosing(stream):
                     async for event in stream:
                         if session.cancelled:

@@ -508,6 +508,7 @@ class Engine:
                 "plans": {d: mp["plans"][d] for d in have},
                 "notes": {d: planner.model_note(mp["plans"][d]) for d in have},
                 "evidence_k": {d: config.evidence_k(BY_ID[d].kind) for d in have},
+                "natural": mp.get("natural", False),
             }
             if os.environ.get("HPIS_DEMO_CLOUD_EMBED") == "stored":
                 body["qvecs"] = {d: units[d].tobytes().hex() for d in have}  # offline tests only
@@ -546,6 +547,7 @@ class Engine:
                 "note": planner.model_note(plan),
                 "evidence_k": config.evidence_k(kind),
                 "cloud": {"bps": net.cloud.bps, "rtt_ms": net.cloud.rtt_ms},
+                "natural": mp.get("natural", False),
             }
             envelope = device.ask_envelope(op, ask)
             sealed = unpack(envelope[1][64:])[2]
@@ -979,6 +981,9 @@ class Engine:
         hpic1 = [d for d in BY_ID if d in (multi.get("hpic1") or [])]
         route = "direct" if multi.get("route") == "direct" else "phone"
         mp = await loop.run_in_executor(None, self.plan_multi, question)
+        # a page that shows how the model answers on its own in this scenario (config.NATURAL): both lanes
+        # ask with the neutral prompt, and the page shows the answers as written
+        mp["natural"] = route in config.NATURAL
         t0 = now()
         units = {}
         for device in mp["devices"]:
@@ -993,6 +998,7 @@ class Engine:
                 "devices": mp["devices"],
                 "hpic1": hpic1,
                 "route": route,
+                "natural": mp["natural"],
                 "plans": {
                     d: {
                         "kind": plan["kind"],

@@ -252,7 +252,7 @@ def make_demo_hpic_app(folder, store_url):
         scope = [{"id": a.get("device"), "kind": a.get("kind"), "available": True, "note": a.get("note")} for a in asks]
         if ask_generate(lead):
             stream = generate(lead["question"], evidence, lead.get("model", config.DEFAULT_MODEL), kind="multi",
-                              devices=scope)
+                              devices=scope, natural=bool(lead.get("natural")))
             async with contextlib.aclosing(stream):
                 async for event in stream:
                     if event["type"] == "token":

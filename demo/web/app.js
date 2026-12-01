@@ -157,13 +157,13 @@ const LANES = {
     links: [["edge", "dev", "hpic", "推理请求 + 目标索引密文"], ["cloudl", "hpic", "hpis", "部分数据密文"]],
   },
 };
-// 多端协同 (SPEC-scenarios): HPIC 1.0 in one of two scenarios (left), HPIC 2.0 as 场景三 (right).
+// 多端协同 (SPEC-scenarios): HPIC 1.0 in one of the page's scenarios (left), HPIC 2.0 as the next one (right).
 // Each lane draws its devices instead of the two-node flow; texts that depend on the scenario are set in applyMulti.
 const MULTI = {
   plain: { ...LANES.plain, stages: [["upload", "上传数据"], ["retrieve", "现场检索"], ["generate", "模型作答"]] },
   v2: {
     ...LANES.v2,
-    ribbon: "场景三 · HPIC 2.0",
+    get ribbon() { return `${v2Scen()} · HPIC 2.0`; },
     desc: "各设备的数据已加密存入 HPIS。手机只发一次密封请求，HPIC 2.0 按设备逐个密态检索",
   },
 };
@@ -173,6 +173,8 @@ const SCENARIOS = [
   { id: "direct", label: "场景二 · 单设备直传", issue: "准确性差", route: "direct", choose: "one", devices: ["watch", "pc", "car"], default: ["watch"] },
 ];
 const scenarios = () => (state.multi?.scenarios?.length ? state.multi.scenarios : SCENARIOS);
+// HPIC 2.0's scenario number on this page: 场景三 after two HPIC 1.0 scenarios, 场景二 after one (status.multi.v2_label)
+const v2Scen = () => state.multi?.v2_label || `场景${"一二三四"[scenarios().length] || "三"}`;
 const scenario = () => scenarios().find((s) => s.id === state.scen) || scenarios()[0];
 // what HPIC 1.0 gets in the chosen scenario: route "phone" → the phone and the devices synced to it; "direct" → one device
 function hpic1Pick() {
@@ -691,6 +693,25 @@ function resetLanes() {
 }
 
 // ------------------------------------------------------------------ answer rendering
+// A markdown table in an answer (|a|b| lines with a |---| line second) as an HTML table on one line, so the
+// line breaks added afterwards stay outside it. The text is already escaped; other lines are left alone.
+function mdTables(html) {
+  const lines = html.split("\n");
+  const out = [];
+  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  for (let i = 0; i < lines.length; ) {
+    if (/^\s*\|/.test(lines[i]) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || "")) {
+      const head = cells(lines[i]);
+      let j = i + 2;
+      const rows = [];
+      while (j < lines.length && /^\s*\|/.test(lines[j])) rows.push(cells(lines[j++]));
+      out.push(`<table class="mdt"><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows
+        .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      i = j;
+    } else out.push(lines[i++]);
+  }
+  return out.join("\n");
+}
 function renderAnswer(id, final = false) {
   const L = lane(id);
   const box = $("[data-answer]", L.el);
@@ -699,16 +720,16 @@ function renderAnswer(id, final = false) {
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/^#{1,4}\s*(.+)$/gm, "<strong>$1</strong>")
     .replace(/^\s*[-*]\s+/gm, "• ");
-  // A page that shows the answers as the model wrote them (status.rawAnswers, the second port) stops there:
-  // citations stay [n] text and nothing is emphasised. Otherwise citations become chips that open the
-  // record, and 「这部分无法回答」 (a device whose data HPIC 1.0 did not get) is marked.
-  if (!state.status?.rawAnswers) {
+  // A run that shows how the model answers on its own (plan.natural, 场景二 on a page set up for it) stops
+  // there: citations stay [n] text and nothing is emphasised. Otherwise citations become chips that open
+  // the record, and 「这部分无法回答」 (a device whose data HPIC 1.0 did not get) is marked.
+  if (!state.run?.natural) {
     html = html
       .replace(/\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g, (_, nums) =>
         nums.split(/[,，、]/).map((n) => `<button class="cite" data-n="${n.trim()}">${n.trim()}</button>`).join(""))
       .replace(/这部分无法回答/g, `<strong class="miss">这部分无法回答</strong>`);
   }
-  html = html.replace(/\n/g, "<br>");
+  html = mdTables(html).replace(/\n/g, "<br>");
   if (!final) html += `<span class="caret"></span>`;
   box.innerHTML = html;
   box.scrollTop = final ? 0 : box.scrollHeight;
@@ -975,7 +996,7 @@ function handle(ev, question) {
   switch (ev.type) {
     case "plan": {
       if (lane("plain")?.multi) {
-        state.run = { ...state.run, mode: "multi", devices: ev.devices || state.run.devices, hpic1: ev.hpic1 || state.run.hpic1, route: ev.route || state.run.route, facts: ev.facts || state.run.facts, plans: ev.plans || {} };
+        state.run = { ...state.run, mode: "multi", devices: ev.devices || state.run.devices, hpic1: ev.hpic1 || state.run.hpic1, route: ev.route || state.run.route, facts: ev.facts || state.run.facts, plans: ev.plans || {}, natural: !!ev.natural };
         applyMulti();
         renderBoard();
         break;
@@ -1396,7 +1417,7 @@ function buildBoard(ctx) {
     .map((d) => factGroup(d) + facts.filter((r) => r.device === d).map(factRow).join("")).join("");
   host.className = `board card board--${perf ? "perf" : "acc"}`;
   host.innerHTML = `
-    <header class="brow board__head"><span class="board__title">${ICON(perf ? "gauge" : "check-circle")}${perf ? "性能对比" : "准确性对比"}</span><span class="bcol c1"><b>HPIC 1.0</b><small>${esc((sc.label || "").split(" · ")[0])}</small></span><span class="bcol c2"><b>HPIC 2.0</b><small>场景三</small></span></header>
+    <header class="brow board__head"><span class="board__title">${ICON(perf ? "gauge" : "check-circle")}${perf ? "性能对比" : "准确性对比"}</span><span class="bcol c1"><b>HPIC 1.0</b><small>${esc((sc.label || "").split(" · ")[0])}</small></span><span class="bcol c2"><b>HPIC 2.0</b><small>${esc(v2Scen())}</small></span></header>
     <div class="board__stats">${stats.map(([k, l]) => `<div class="brow bstat" data-k="${k}"><span class="bstat__k">${l}<em data-x></em></span><b class="bval c1" data-v="plain">—</b><b class="bval c2" data-v="v2">—</b></div>`).join("")}</div>
     <p class="board__note" data-note></p>
     <div class="facts${ctx.cited ? " facts--cited" : ""}">
@@ -1782,7 +1803,7 @@ function xferPlainHtml(D) {
 function xferV2Html(D) {
   const rows = D.devs.map((r) => xferRow(D, r, r.rest, esc(sizeText(r.rest)))).join("");
   return `<section class="xflow xflow--v2" data-side="v2">
-    <header class="xflow__head"><span class="xtag">${ICON("shield-check")}HPIC 2.0</span>${D.scen ? `<span class="xscen">场景三</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 数据在 HPIS</span></header>
+    <header class="xflow__head"><span class="xtag">${ICON("shield-check")}HPIC 2.0</span>${D.scen ? `<span class="xscen">${esc(v2Scen())}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 数据在 HPIS</span></header>
     <div class="xmap">
       <div class="xnode">${ICON("smartphone")}<b>手机</b><small>终端</small></div>
       <div class="xlink"><i class="xpkt" data-pkt="req"></i><span class="xlink__label" data-reqlabel>密封请求 ${esc(sizeText(D.req))}</span></div>
@@ -2544,6 +2565,7 @@ function applyMulti() {
   const sc = scenarios().find((x) => x.id === ctx.scen) || scenario();
   const direct = ctx.route === "direct", got = ctx.hpic1;
   $(".lane__id", P.el).innerHTML = `${esc(sc.label)}<em class="lane__issue">${esc(sc.issue)}</em>`;
+  if (V?.el) $(".lane__id", V.el).textContent = MULTI.v2.ribbon;
   $("[data-desc]", P.el).textContent = direct
     ? `${devNames(got)}只把自己的数据直接上传到 HPIC 1.0，手机和其他设备的数据这次用不上`
     : "手表、PC、车机先把数据同步到手机，每次提问由手机全部上传到 HPIC 1.0";

@@ -38,15 +38,15 @@ python3 -m venv .venv-demo
 
 | 页面 | 设置 | 内容 |
 |---|---|---|
-| 8780 | `HPIS_DEMO_SCENARIOS=sync` | 多端协同只有场景一与场景三（去掉场景二 · 单设备直传） |
-| 8782 | `HPIS_DEMO_RAW_ANSWERS=1`，另用一个 `HPIS_DEMO_RUNTIME` 目录 | 全部内容；两边模型的回答按原文显示：只做常规排版（加粗、换行），引用保持 [n]，不标红、不加高亮 |
+| 8780 | `HPIS_DEMO_SCENARIOS=direct HPIS_DEMO_NATURAL=direct` | 多端协同只有单设备直传（标为场景一）与 HPIC 2.0（标为场景二）；这里两边模型自由作答：中性提示词，不规定「PC 邮件：…」格式，也不告诉 HPIC 1.0 缺哪些设备，回答按原文显示（只做加粗、换行，引用保持 [n]，不标红） |
+| 8782 | `HPIS_DEMO_SCENARIOS=sync,direct`，另用一个 `HPIS_DEMO_RUNTIME` 目录 | 全部内容（场景一、二、三），与以前相同 |
 
 ```bash
-HPIS_DEMO_SCENARIOS=sync .venv-demo/bin/python -m demo --port 8780 --https-port 8781
+HPIS_DEMO_SCENARIOS=direct HPIS_DEMO_NATURAL=direct .venv-demo/bin/python -m demo --port 8780 --https-port 8781
 ```
 
 ```bash
-HPIS_DEMO_RAW_ANSWERS=1 HPIS_DEMO_RUNTIME=~/Library/Caches/hpis2-demo-full .venv-demo/bin/python -m demo --port 8782 --https-port 8783
+HPIS_DEMO_RUNTIME=~/Library/Caches/hpis2-demo-full .venv-demo/bin/python -m demo --port 8782 --https-port 8783
 ```
 
 第二个页面第一次启动要把数据在自己的目录里加密预置一次（几分钟）。
@@ -69,7 +69,7 @@ H200 部署见 [`H200部署步骤.md`](../H200部署步骤.md) 与 [`demo/deploy
 4. 点回答里的引用编号打开原文；切到「HPIS 中的样子」，同一条数据在云端只是密文和令牌。
 5. 换一生相随的「德国出差照片」：右边只取回几张命中照片的密文，HPIC 解密后交给模型看图整理；回答下方是照片缩略图，点开可看原图和它在 HPIS 中的密文。
 6. 运动健康的「近一个月运动」、日常生活的「上月用车」同理。也可以现场改写问题（见下一节）。
-7. 业务演示 · 多端协同：点顶部「多端协同」，选一个要用到几台设备数据的问题（上海出差全记录 / 上周回顾）。左边 HPIC 1.0 有两个场景（8780 页面只有场景一），右边始终是场景三 HPIC 2.0：
+7. 业务演示 · 多端协同：点顶部「多端协同」，选一个要用到几台设备数据的问题（上海出差全记录 / 上周回顾）。左边 HPIC 1.0 有两个场景，右边是场景三 HPIC 2.0（8780 页面只有单设备直传，标为场景一，HPIC 2.0 标为场景二）：
    - 场景一 · 先同步到手机（性能差）：选择把哪些设备的数据同步到手机（默认手表、PC、车机全部同步），手机每次提问把这些数据全部上传。信息完整，但要上传约 420 MB，明显更慢。
    - 场景二 · 单设备直传（准确性差）：选一台设备（如手表），只把它自己的数据直传 HPIC 1.0。上传很小，但回答只覆盖这一台设备，其余关键信息都答不出来。
    - 场景三 · HPIC 2.0：四台设备的数据都已加密存在 HPIS，手机（主设备）只发一次约 13 KB 的密封请求，既完整又快。

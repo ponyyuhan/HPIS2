@@ -89,6 +89,7 @@ class MultiTest(unittest.TestCase):
                     await self.watch_only(eng, model)
                     await self.phone_and_watch(eng)
                     await self.direct_watch(eng)
+                    await self.natural_direct(eng, model)
                     await self.free_question(eng)
                     await self.stop_during_upload(eng)
                     await self.http(eng, info, server)
@@ -217,6 +218,32 @@ class MultiTest(unittest.TestCase):
         systems = [body["messages"][0]["content"] for body in model.requests[before:]]
         self.assertEqual(systems, [contexts["plain"]["system"]] * 2)
 
+    async def natural_direct(self, eng, model):
+        """场景二 on a page that shows how the model answers on its own (HPIS_DEMO_NATURAL=direct): both lanes
+        ask with the neutral prompt, and HPIC 1.0 hears nothing about the devices it did not get."""
+        from demo import prompts
+
+        saved = self.config.NATURAL
+        self.config.NATURAL = ("direct",)
+        try:
+            before = len(model.requests)
+            events = [ev async for ev in eng.run(QUESTION, "qwen", multi={"hpic1": ["watch"], "route": "direct"})]
+        finally:
+            self.config.NATURAL = saved
+        self.assertFalse(by_type(events, "error"), by_type(events, "error"))
+        self.assertTrue(by_type(events, "plan")[0]["natural"])
+        sent = model.requests[before:]
+        self.assertEqual(len(sent), 2)
+        self.assertEqual({body["messages"][0]["content"] for body in sent}, {prompts.NATURAL_PROMPT})
+        texts = [_user_text(body) for body in sent]
+        for text in texts:
+            self.assertNotIn("本次没有收到", text)
+            self.assertNotIn("按编号引用", text)
+        watch_only = [t for t in texts if "【PC · 邮件】" not in t]
+        self.assertEqual(len(watch_only), 1)  # HPIC 1.0 got only the watch's records
+        self.assertIn("【手表 · 运动健康】", watch_only[0])
+        self.assertTrue(by_type(events, "token", "plain") and by_type(events, "token", "v2"))
+
     async def phone_and_watch(self, eng):
         events = await self.ask(eng, QUESTION, ["phone", "watch"])
         plan, plain, v2 = self.check_common(events, ["phone", "watch"])
@@ -286,18 +313,20 @@ class MultiTest(unittest.TestCase):
             self.assertEqual([o["id"] for o in multi["hpic1_options"]], ["watch", "pc", "phone_watch"])
             self.assertEqual([(sc["id"], sc["route"]) for sc in multi["scenarios"]], [("sync", "phone"), ("direct", "direct")])
             self.assertEqual(multi["scenarios"][1]["default"], ["watch"])
-            self.assertFalse(st["rawAnswers"])
-            # a second page from the same checkout (two_ports.sh): only 场景一, answers as the model wrote them
-            saved = (server.config.SCENARIOS, server.config.RAW_ANSWERS)
-            server.config.SCENARIOS, server.config.RAW_ANSWERS = ("sync",), True
+            self.assertEqual([sc["label"] for sc in multi["scenarios"]], ["场景一 · 先同步到手机", "场景二 · 单设备直传"])
+            self.assertEqual(multi["v2_label"], "场景三")
+            # the page on the first port (two_ports.sh): no 场景一, so 单设备直传 is 场景一 and HPIC 2.0 场景二
+            saved = server.config.SCENARIOS
+            server.config.SCENARIOS = ("direct",)
             try:
                 st2 = await (await client.get("/api/status")).json()
-                self.assertEqual([sc["id"] for sc in st2["multi"]["scenarios"]], ["sync"])
-                self.assertTrue(st2["rawAnswers"])
-                self.assertEqual((server.multi_route("direct"), server.multi_route("phone")), ("phone", "phone"))
+                self.assertEqual([(sc["id"], sc["label"]) for sc in st2["multi"]["scenarios"]], [("direct", "场景一 · 单设备直传")])
+                self.assertEqual(st2["multi"]["v2_label"], "场景二")
+                self.assertEqual((server.multi_route("direct"), server.multi_route("phone"), server.multi_route(None)),
+                                 ("direct", "direct", "direct"))
             finally:
-                server.config.SCENARIOS, server.config.RAW_ANSWERS = saved
-            self.assertEqual(server.multi_route("direct"), "direct")
+                server.config.SCENARIOS = saved
+            self.assertEqual((server.multi_route("direct"), server.multi_route(None)), ("direct", "phone"))
             self.assertTrue(all("可读取" not in d["exposure"] for d in st["devices"]))
             # a multi run over HTTP, stopped while both answers stream
             resp = await client.post("/api/run", json={"question": "慢慢说：德国的照片和十月的跑步", "model": "qwen",

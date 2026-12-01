@@ -1416,3 +1416,7 @@ body[data-mode="multi"] #device { display: none; }
 .xconc.in { opacity: 1; transform: none; }
 .xconc .i { flex: none; width: 1.25rem; height: 1.25rem; color: var(--v2); }
 @media (prefers-reduced-motion: reduce) { .cshow, .cshow * { transition: none !important; animation: none !important; } }
+/* a markdown table in an answer (a model answering freely may write one) */
+.answer__text .mdt { border-collapse: collapse; margin: .35rem 0; font-size: .86em; font-variant-numeric: tabular-nums; }
+.answer__text .mdt th, .answer__text .mdt td { padding: .22rem .5rem; border: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.answer__text .mdt th { font-weight: 700; background: color-mix(in srgb, var(--line) 60%, transparent); }

@@ -24,10 +24,11 @@ import time
 from . import config
 
 REPLAY_DIR = config.RUNTIME / "answers"
+NATURAL_MAX_TOKENS = 1600  # an answer with the neutral prompt (no length rule) must not be cut short
 
 
 def _key(question: str, model: str, evidence: list[dict], *, kind: str = "mail", note: str | None = None,
-         devices: list[dict] | None = None) -> str:
+         devices: list[dict] | None = None, natural: bool = False) -> str:
     ids = ",".join(str(e["id"]) for e in evidence)
     if kind == "multi":
         ids = ",".join(f"{e.get('device')}:{e['id']}" for e in evidence)
@@ -40,6 +41,8 @@ def _key(question: str, model: str, evidence: list[dict], *, kind: str = "mail",
         raw += f"|{note}"
     if any(e.get("image") for e in evidence):
         raw += "|images"
+    if natural:  # asked with the neutral prompt: never replay a formatted answer, nor the other way round
+        raw += "|natural"
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
@@ -131,6 +134,7 @@ async def generate(
     first_token_s: float | None = None,
     answer_s: float | None = None,
     devices: list[dict] | None = None,
+    natural: bool = False,
 ):
     """Yield one {'type':'context'} event, {'type':'token'} events and finally one {'type':'done'} event.
 
@@ -138,7 +142,9 @@ async def generate(
     per device, question, token estimates), sent before the model is asked; it is left out only when
     the prompt cannot be built (the answer is then the extract).
     ``devices`` (kind "multi"): the devices the answer covers, see prompts.build_messages."""
-    key = _key(question, model, evidence, kind=kind, note=note, devices=devices)
+    if natural:  # left to answer in its own way, the model writes longer (lists, tables): give it the room
+        max_tokens = max(max_tokens, NATURAL_MAX_TOKENS)
+    key = _key(question, model, evidence, kind=kind, note=note, devices=devices, natural=natural)
     offline = os.environ.get("HPIS_DEMO_OFFLINE") == "1"
     record = _load(key)
     # The model must resolve "上个月 / 下周 / 最近" against the data's "today".
@@ -148,7 +154,7 @@ async def generate(
     try:
         from .prompts import build_context
 
-        messages, context = build_context(dated, evidence, kind=kind, note=note, devices=devices)
+        messages, context = build_context(dated, evidence, kind=kind, note=note, devices=devices, natural=natural)
     except Exception as exc:  # evidence the prompt cannot take: answered with the extract below
         unbuilt = f"{type(exc).__name__}: {exc}"
     else:

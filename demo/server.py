@@ -237,22 +237,32 @@ HPIC1_OPTIONS = [
 ]
 # The two HPIC 1.0 scenarios of 多端协同 (HPIC 2.0 is the third): the page picks one and the devices.
 MULTI_SCENARIOS = [
-    {"id": "sync", "label": "场景一 · 先同步到手机", "issue": "性能差", "route": "phone", "choose": "many",
+    {"id": "sync", "name": "先同步到手机", "issue": "性能差", "route": "phone", "choose": "many",
      "devices": ["watch", "pc", "car"], "default": ["watch", "pc", "car"]},
-    {"id": "direct", "label": "场景二 · 单设备直传", "issue": "准确性差", "route": "direct", "choose": "one",
+    {"id": "direct", "name": "单设备直传", "issue": "准确性差", "route": "direct", "choose": "one",
      "devices": ["watch", "pc", "car"], "default": ["watch"]},
 ]
 
 
+_CN = "一二三四五"
+
+
 def offered_scenarios() -> list[dict]:
-    """The HPIC 1.0 scenarios this page offers (config.SCENARIOS, in their usual order; never none)."""
-    return [s for s in MULTI_SCENARIOS if s["id"] in config.SCENARIOS] or MULTI_SCENARIOS[:1]
+    """The HPIC 1.0 scenarios this page offers (config.SCENARIOS, in their usual order; never none),
+    numbered as the page shows them: 场景一, 场景二 …; HPIC 2.0 takes the next number (v2_label)."""
+    picked = [s for s in MULTI_SCENARIOS if s["id"] in config.SCENARIOS] or MULTI_SCENARIOS[:1]
+    return [{**s, "label": f"场景{_CN[i]} · {s['name']}"} for i, s in enumerate(picked)]
+
+
+def v2_label() -> str:
+    """HPIC 2.0's scenario number on this page (场景三 with both HPIC 1.0 scenarios, 场景二 with one)."""
+    return f"场景{_CN[len(offered_scenarios())]}"
 
 
 def multi_route(asked) -> str:
-    """The HPIC 1.0 route of a 多端协同 run: 场景二 (direct) only where this page offers it."""
-    offered = {s["route"] for s in offered_scenarios()}
-    return "direct" if asked == "direct" and "direct" in offered else "phone"
+    """The HPIC 1.0 route of a 多端协同 run: the one asked for if this page offers it, else its first."""
+    offered = [s["route"] for s in offered_scenarios()]
+    return asked if asked in offered else offered[0]
 
 
 def device_rows(state) -> list[dict]:
@@ -309,6 +319,7 @@ def multi_rows(state) -> dict:
             {**s, "devices": [d for d in s["devices"] if d in have], "default": [d for d in s["default"] if d in have]}
             for s in offered_scenarios()
         ],
+        "v2_label": v2_label(),
     }
 
 
@@ -342,7 +353,6 @@ async def status(request):
         "progress": state.get("progress"),
         "error": state.get("error"),
         "httpsPort": state.get("https_port"),
-        "rawAnswers": config.RAW_ANSWERS,
         "models": model_options(),
         "defaultModel": config.DEFAULT_MODEL,
         "network": config.Network().describe(),

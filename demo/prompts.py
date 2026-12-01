@@ -149,6 +149,7 @@ def build_messages(
     kind: str = "mail",
     note: str | None = None,
     devices: Sequence[Mapping[str, Any]] | None = None,
+    natural: bool = False,
 ) -> list[dict[str, Any]]:
     """Chat messages (system + user) for one grounded answer.
 
@@ -159,7 +160,8 @@ def build_messages(
     so the user message is then a list of parts (see demo.llm for the wire forms).
     """
     return build_context(
-        question, evidence, max_context_tokens=max_context_tokens, kind=kind, note=note, devices=devices
+        question, evidence, max_context_tokens=max_context_tokens, kind=kind, note=note, devices=devices,
+        natural=natural,
     )[0]
 
 
@@ -171,6 +173,7 @@ def build_context(
     kind: str = "mail",
     note: str | None = None,
     devices: Sequence[Mapping[str, Any]] | None = None,
+    natural: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``(messages, context)``: the messages of ``build_messages`` and what is in them.
 
@@ -186,7 +189,7 @@ def build_context(
     sum of system, question and section tokens.
     """
     if kind == "multi":
-        return _build_multi_messages(question, evidence, devices, note)
+        return _build_multi_messages(question, evidence, devices, note, natural)
     if kind != "mail":
         return _build_kind_messages(question, evidence, kind, note, max_context_tokens)
     question = _clean(question)
@@ -379,8 +382,14 @@ MULTI_PROMPT = """你是个人数据问答助手。用户的数据分别存在�
 全文一般不超过300字。"""
 
 
-def _build_multi_messages(question, evidence, devices, note):
-    """One section per device: its evidence, "no evidence", or "no data received" (HPIC 1.0)."""
+def _build_multi_messages(question, evidence, devices, note, natural=False):
+    """One section per device: its evidence, "no evidence", or "no data received" (HPIC 1.0).
+
+    ``natural`` (a page that shows how the model answers on its own, e.g. 场景二 on the first port): a
+    neutral system prompt with no answer format, only the devices whose records the lane received
+    (nothing about the others), no per-device notes, and the records under a plain heading."""
+    if natural:
+        return _build_natural_messages(question, evidence, devices)
     question = _clean(question)
     sections = []
     for dev in devices or []:
@@ -408,6 +417,34 @@ def _build_multi_messages(question, evidence, devices, note):
     user = "\n\n".join(part for part in (intro, "\n\n".join(s["text"] for s in sections), tail) if part)
     messages = [{"role": "system", "content": MULTI_PROMPT}, {"role": "user", "content": user}]
     return messages, _context("multi", MULTI_PROMPT, intro, sections, tail)
+
+
+NATURAL_PROMPT = "你是个人数据问答助手。系统已检索出与问题相关的记录，请根据这些记录回答用户的问题。"
+
+
+def _build_natural_messages(question, evidence, devices):
+    """The records each received device returned, under its name; no rules on how to answer."""
+    question = _clean(question)
+    sections = []
+    for dev in devices or []:
+        did = dev.get("id")
+        items = [e for e in evidence if e.get("device") == did]
+        if not dev.get("available", True) or not items:
+            continue
+        label, kind_label = DEVICE_NAMES.get(did, (did, ""))
+        kind = dev.get("kind") or items[0].get("kind") or "mail"
+        lines = [f"【{label} · {kind_label}】"]
+        if kind == "mail":
+            lines.append(format_evidence(items, DEVICE_TOKENS))
+        else:
+            per_item = min(_ITEM_TOKENS, DEVICE_TOKENS / len(items))
+            lines.extend(_kind_block(item, int(item.get("n", i)), kind, per_item) for i, item in enumerate(items, 1))
+        sections.append(_section(did, len(items), "\n".join(lines)))
+    intro = f"检索到的记录（共{len(evidence)}条）：" if evidence else "没有检索到相关记录。"
+    tail = f"问题：{question}"
+    user = "\n\n".join(part for part in (intro, "\n\n".join(s["text"] for s in sections), tail) if part)
+    messages = [{"role": "system", "content": NATURAL_PROMPT}, {"role": "user", "content": user}]
+    return messages, _context("multi", NATURAL_PROMPT, intro, sections, tail)
 
 
 def message_text(messages: Sequence[Mapping[str, Any]]) -> str:
