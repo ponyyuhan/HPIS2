@@ -178,6 +178,8 @@ def make_demo_hpic_app(folder, store_url):
                 async for event in stream:
                     if event["type"] == "token":
                         await emit({"ev": "token", "text": event["text"]})
+                    elif event["type"] == "context":  # what the model is given, for the page
+                        await emit({"ev": "context", **{k: v for k, v in event.items() if k != "type"}})
                     elif event["type"] == "done":
                         if event.get("timed_out"):
                             await emit({"ev": "notice", "text": event.get("error") or "模型超时"})
@@ -255,6 +257,8 @@ def make_demo_hpic_app(folder, store_url):
                 async for event in stream:
                     if event["type"] == "token":
                         await emit({"ev": "token", "text": event["text"]})
+                    elif event["type"] == "context":  # what the model is given, for the page
+                        await emit({"ev": "context", **{k: v for k, v in event.items() if k != "type"}})
                     elif event["type"] == "done":
                         if event.get("timed_out"):
                             await emit({"ev": "notice", "text": event.get("error") or "模型超时"})

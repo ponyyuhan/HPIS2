@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 
 
-from demo.tests.fakes import FakeModel
+from demo.tests.fakes import FakeModel, _user_text, context_text
 from demo.tests.fixtures import make_devices
 from demo.tests.test_pipeline import FakeEmbedder, make_mailbox
 
@@ -184,6 +184,15 @@ class DevicesTest(unittest.TestCase):
             plan, evidence = self.check_run(events, kind, device)
             items = by_type(events, "evidence", "v2")[0]["items"]
             self.assertLessEqual(len(items), self.config.evidence_k(kind))
+            # 模型上下文: each lane shows exactly what its model was sent, one section for the asked device
+            contexts = by_type(events, "context")
+            self.assertEqual(sorted(c["lane"] for c in contexts), ["plain", "v2"])
+            sent = sorted(_user_text(body) for body in model.requests[before:])
+            self.assertEqual(sorted(context_text(c) for c in contexts), sent)
+            for c in contexts:
+                self.assertEqual((c["kind"], c["missing"]), (kind, []))
+                self.assertEqual([(s["device"], s["records"]) for s in c["sections"]], [(device, len(items))])
+                self.assertEqual(c["images"], len(items) if kind == "photo" else 0)
             if kind == "photo":
                 self.assertTrue(all(i["thumb"].startswith("/api/photo/") and i["place"].get("city") for i in items))
                 sent = model.requests[before:]

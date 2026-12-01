@@ -473,7 +473,7 @@ class Flow {
 const IDLE = `<div class="ph ph--idle"><i></i><b>等待提问</b><span>点击「开始对比」，两条路径会同时检索并作答</span></div>`;
 function buildLanes() {
   const host = $("#lanes");
-  for (const L of Object.values(state.lanes)) L.flow.destroy();
+  for (const L of Object.values(state.lanes)) { L.flow.destroy(); ctxFit.unobserve($("[data-ctx]", L.el)); }
   state.lanes = {};
   host.innerHTML = "";
   host.classList.add("two");
@@ -503,8 +503,10 @@ function buildLanes() {
         <div class="answer__notice" data-notice hidden></div>
         <div class="answer__text" data-answer>${IDLE}</div>
         <div class="evlist" data-evlist></div>
+        <div class="ctx" data-ctx role="button" tabindex="0" hidden></div>
       </div>`;
     host.appendChild(el);
+    ctxFit.observe($("[data-ctx]", el));
     // 多端协同: the comparison column (scoreboard + key-facts checklist) sits between the two lanes
     if (multi && id === "plain") host.insertAdjacentHTML("beforeend", BOARD);
     const flow = new Flow($("[data-flow]", el), multi ? (id === "plain" ? plainTopo() : topoV2()) : cfg);
@@ -656,6 +658,8 @@ function resetLanes() {
     L.decryptRows = null;
     L.up = null;
     L.missing = null;
+    L.ctx = null;
+    renderCtx(L.id);
     L.el.classList.remove("running", "done", "halted");
     for (const li of $$(".rail li", L.el)) {
       li.className = li.hasAttribute("data-total") ? "rail__total" : "";
@@ -681,6 +685,8 @@ function resetLanes() {
     setTicker(L.id);
   }
   $("#board")?.classList.remove("final");
+  if ($("#ctxpanel").classList.contains("on")) closeDrawer(); // it showed the last run's context
+  if (cshow.open) closeShow();
   applyMulti();
   $("#verdict").classList.remove("on");
   document.body.classList.remove("scoreboard", "results");
@@ -789,6 +795,7 @@ async function run() {
   state.run = multi
     ? { mode: "multi", devices: state.mpreset?.devices || DEVICE_ORDER, facts: state.mpreset?.facts || [], scen: pick.sc.id, route: pick.route, hpic1: pick.devices, t0: performance.now() }
     : { kind: state.kind, device: state.device, total: null };
+  state.run.question = question; // for 模型拿到的上下文
   const ctrl = new AbortController();
   state.abort = ctrl;
   $("#run").disabled = true;
@@ -1149,6 +1156,13 @@ function handle(ev, question) {
       stage(id, keys[keys.indexOf("generate") - 1], "end", t);
       stage(id, "generate", "start", t);
       $("[data-answer]", L.el).innerHTML = `<span class="ph">模型生成中…</span>`;
+      break;
+    }
+    // what the lane's model is given, sent just before it starts: the strip under the answer
+    case "context": {
+      if (L.done) break;
+      L.ctx = ev;
+      renderCtx(id);
       break;
     }
     case "token": {
@@ -1645,7 +1659,328 @@ async function cipherView() {
     <p class="muted" style="font-family:var(--cn);margin-top:1.2rem">以上数据直接读取自 HPIS 的存储文件。HPIS 无法从中得知${kind === "mail" ? "发件人、主题、时间或内容" : kind === "photo" ? "拍摄地点、时间或画面" : "时间、地点或内容"}；只有持有密钥的终端，或终端授权的 HPIC 在本次请求内，才能打开命中的这几条。</p>
   </div>`;
 }
-function closeDrawer() { $("#drawer").classList.remove("on"); $("#scrim").classList.remove("on"); }
+function closeDrawer() {
+  $("#drawer").classList.remove("on");
+  $("#ctxpanel").classList.remove("on");
+  $("#ctxpanel").setAttribute("aria-hidden", "true");
+  $("#scrim").classList.remove("on");
+}
+
+// ------------------------------------------------------------------ 模型上下文
+// What a lane's model was given (the context event, sent just before the model starts; demo/prompts.py
+// build_context, the same for both lanes). Under the answer: one block per device, as wide as its share of
+// the estimated tokens, with its record count; a red hatched 缺失 block for a device whose data the lane did
+// not receive; a grey block for the instructions and the question. A click opens the whole text.
+const tokText = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 9950 ? 0 : 1)}k` : String(Math.round(n || 0)));
+const LANE_TAG = { plain: "HPIC 1.0", v1: "HPIS 1.0", v2: "HPIC 2.0" };
+const ctxPanel = { at: 0 }; // when the panel opened (see the scrim)
+// "5 封邮件", "6 张照片", "8 条运动记录"; several devices together: "23 条记录"
+const recCount = (kind, n) => (KINDS[kind] ? `${intText(n)} ${KINDS[kind].unit}${KINDS[kind].noun}` : `${intText(n)} 条记录`);
+const ctxRecords = (c) => recCount(c.kind, c.records);
+// the blocks, in the prompt's device order, then the instructions and the question
+function ctxParts(c) {
+  const total = Math.max(1, c.total_tokens || 0);
+  const share = (n) => `${Math.max(1, Math.round((100 * n) / total))}%`;
+  const parts = (c.sections || []).map((s) => {
+    const d = deviceOf(s.device);
+    const what = `${d.label} · ${s.kind_label || kindOf(d.kind).label}`;
+    return s.missing
+      ? { cls: "miss", icon: d.icon, label: d.label, value: "缺失", tokens: s.tokens, title: `${what}：本次没有收到这台设备的数据` }
+      : { cls: `dev dev--${s.device}`, icon: d.icon, label: d.label, value: intText(s.records), tokens: s.tokens,
+          title: `${what}：${recCount(d.kind, s.records)}，约 ${tokText(s.tokens)} token，占 ${share(s.tokens)}` };
+  });
+  const rest = (c.system_tokens || 0) + (c.question_tokens || 0);
+  parts.push({ cls: "sys", icon: null, label: "指令", value: "", tokens: rest, title: `系统指令与问题：约 ${tokText(rest)} token，占 ${share(rest)}` });
+  return parts;
+}
+// (a 缺失 block is as wide as its label: it stands for data that is not there, not for tokens)
+const ctxBar = (c, cls = "") =>
+  `<div class="cbar${cls}">${ctxParts(c).map((p) => `<i class="cseg ${esc(p.cls)}"${p.cls === "miss" ? "" : ` style="flex-grow:${Math.max(1, p.tokens)}"`} title="${esc(p.title)}"><span>${p.icon ? ICON(p.icon) : ""}<em>${esc(p.label)}</em>${p.value ? `<b>${esc(p.value)}</b>` : ""}</span></i>`).join("")}</div>`;
+// Labels that do not fit: the whole bar drops the device names (icon and count stay), then a block still too
+// narrow shows nothing (its tooltip and the panel still name it). Never a clipped label.
+function fitCtxBar(bar) {
+  if (!bar) return;
+  const segs = $$(".cseg", bar);
+  const fits = (seg) => {
+    const label = seg.firstElementChild, pad = parseFloat(getComputedStyle(seg).paddingLeft) || 0;
+    return !label || label.offsetWidth + 2 * pad <= seg.clientWidth + 0.5;
+  };
+  bar.classList.remove("short");
+  for (const seg of segs) seg.classList.remove("bare");
+  if (!bar.offsetWidth) return; // not on screen: fitted when it is (the observer calls again)
+  if (!segs.every(fits)) bar.classList.add("short");
+  for (const seg of segs) if (!fits(seg)) seg.classList.add("bare");
+}
+const ctxFit = new ResizeObserver((entries) => { for (const e of entries) for (const bar of $$(".cbar", e.target)) fitCtxBar(bar); });
+function renderCtx(id) {
+  const L = lane(id);
+  const host = L && $("[data-ctx]", L.el);
+  if (!host) return;
+  const c = L.ctx;
+  host.hidden = !c;
+  syncShowBtn();
+  if (!c) { host.innerHTML = ""; host.removeAttribute("aria-label"); return; }
+  const miss = (c.missing || []).length;
+  const tokens = `约 ${tokText(c.total_tokens)} token${c.images ? ` · 另附 ${c.images} 张图` : ""}`;
+  host.innerHTML = `<div class="ctx__head"><span class="ctx__title">${ICON("layers")}模型上下文</span><span class="ctx__sum">${esc(ctxRecords(c))}</span><span class="ctx__tok">${esc(tokens)}</span>${miss ? `<em class="ctx__miss">缺 ${miss} 台设备的数据</em>` : ""}</div>${ctxBar(c)}<span class="ctx__open">查看${ICON("chevron-right")}</span>`;
+  host.setAttribute("aria-label", `模型上下文：${ctxRecords(c)}，${tokens}${miss ? `，缺 ${miss} 台设备的数据` : ""}。查看发给模型的完整内容`);
+  host.title = "查看发给模型的完整上下文";
+  fitCtxBar($(".cbar", host));
+}
+// the panel's text: evidence numbers, device headings and the missing-data line stand out
+const ctxText = (text) => esc(text)
+  .replace(/^(\[\d+\])/gm, `<b class="ctxv__n">$1</b>`)
+  .replace(/^(【[^】\n]+】)$/gm, `<b class="ctxv__h">$1</b>`)
+  .replace(/本次没有收到这台设备的数据。?/g, (m) => `<strong class="miss">${m}</strong>`);
+function openCtx(laneId) {
+  const L = lane(laneId);
+  const c = L?.ctx;
+  if (!c) return;
+  const tag = LANE_TAG[laneId] || laneId;
+  const miss = (c.missing || []).length;
+  const sec = (s) => {
+    const d = deviceOf(s.device);
+    const name = `${d.label} · ${s.kind_label || kindOf(d.kind).label}`;
+    const meta = s.missing ? "缺失：本次没有收到这台设备的数据"
+      : `${recCount(d.kind, s.records)} · 约 ${tokText(s.tokens)} token${s.images ? ` · 另附 ${s.images} 张图` : ""}`;
+    const pics = s.images ? `<p class="ctxv__note">${ICON("image")}照片按编号紧跟在各自的描述之后发给模型；token 估算不含图片。</p>` : "";
+    return `<details class="ctxv__sec${s.missing ? " ctxv__sec--miss" : ` dev--${esc(s.device)}`}" open><summary><i class="ctxv__sw"></i>${ICON(d.icon)}<b>${esc(name)}</b><em>${esc(meta)}</em></summary><pre>${s.text ? ctxText(s.text) : `<span class="muted">（没有检索到相关记录）</span>`}</pre>${pics}</details>`;
+  };
+  $("#ctxpanel-title").innerHTML = `${ICON("layers")}<span>模型上下文</span><em class="ctxp__lane ctxp__lane--${esc(laneId)}">${esc(tag)}</em>`;
+  const body = $("#ctxpanel-body");
+  body.innerHTML = `<div class="ctxv">
+    <p class="ctxv__tee">${ICON("shield-check")}<span>这份上下文在 ${esc(tag)} 的机密计算环境（TEE）内组装，只交给模型作答，回答完成后即丢弃。</span></p>
+    <div class="ctxv__sum"><b>约 ${tokText(c.total_tokens)}</b><span>token</span><em>${esc(ctxRecords(c))} · ${(c.sections || []).length} 台设备${miss ? ` · <strong class="miss">缺 ${miss} 台设备的数据</strong>` : ""}${c.images ? ` · 另附 ${c.images} 张图` : ""}</em></div>
+    ${ctxBar(c, " cbar--lg")}
+    <details class="ctxv__sec ctxv__sec--sys"><summary>${ICON("file-text")}<b>系统指令</b><em>约 ${tokText(c.system_tokens)} token</em></summary><pre>${esc(c.system)}</pre></details>
+    <p class="ctxv__intro">${esc(c.intro)}</p>
+    ${(c.sections || []).map(sec).join("")}
+    <section class="ctxv__sec ctxv__sec--q"><div class="ctxv__qh">${ICON("sparkles")}<b>问题</b></div><pre>${ctxText(c.question)}</pre></section>
+    <p class="ctxv__foot">token 数为估算值${c.images ? "，不含图片" : ""}</p>
+  </div>`;
+  body.scrollTop = 0;
+  ctxPanel.at = performance.now();
+  $("#drawer").classList.remove("on");
+  $("#ctxpanel").dataset.lane = laneId;
+  $("#ctxpanel").classList.add("on");
+  $("#ctxpanel").setAttribute("aria-hidden", "false");
+  $("#scrim").classList.add("on");
+  fitCtxBar($(".cbar", body));
+}
+
+// ------------------------------------------------------------------ 模型拿到的上下文 (the 上下文 button)
+// A full-screen view of what each lane's model was given, HPIC 1.0 left and HPIC 2.0 right, played in step:
+// the instructions slide into each context window; then, device by device in the prompt's order, the records the
+// model saw (the lane's evidence) fly from the device into the window and settle into its section while the token
+// meter grows, or a device the lane did not receive greys out and a red block says so; the question comes last
+// and the window goes to the model. Sections, tokens and missing devices are the lanes' context events (built by
+// the same code for both lanes); the meters share one scale. Reduced motion: the end state at once.
+const cshow = { open: false, timers: [], sides: [], scale: 1, single: false };
+const SHOW_CARDS = 6; // record cards per device; more records: five cards and a 「+N 条」 card
+const FLY_MS = 480, CARD_GAP_MS = 100; // a stream of cards; one device alone gets a slower, wider-spaced one
+const spaced = (s) => (/^[\x21-\x7e]+$/.test(s) ? ` ${s} ` : s); // 「未收到 PC 的数据」, 「未收到手表的数据」
+function syncShowBtn() {
+  const btn = $("#ctxshow-btn");
+  if (!btn) return;
+  btn.disabled = !(lane("plain")?.ctx && lane("v2")?.ctx);
+  btn.title = btn.disabled ? "提问后，可以看两边各自交给模型的上下文" : "看两边各自交给模型的上下文";
+}
+const showAt = (ms, fn) => cshow.timers.push(setTimeout(fn, ms));
+function stopShow() {
+  for (const t of cshow.timers) clearTimeout(t);
+  cshow.timers = [];
+  for (const g of $$("#cshow .ccard--fly")) { for (const a of g.getAnimations()) a.cancel(); g.remove(); }
+}
+// one side: per device of the question, its section in this lane's context and the record cards to show
+function showSide(L, order, single) {
+  const sections = new Map((L.ctx.sections || []).map((s) => [s.device, s]));
+  const devs = order.map((dev) => {
+    const s = sections.get(dev) || { device: dev, missing: true, records: 0, tokens: 0 };
+    const items = s.missing ? [] : single ? L.evidence : L.evidence.filter((e) => evDevice(e) === dev);
+    const total = s.records || 0;
+    const shown = items.slice(0, total > SHOW_CARDS ? SHOW_CARDS - 1 : total);
+    return { dev, s, shown, more: Math.max(0, total - shown.length) };
+  });
+  return { id: L.id, L, c: L.ctx, devs, tokens: 0, el: null };
+}
+function showSideHtml(S, single, question) {
+  const { id, c, L } = S;
+  const tag = LANE_TAG[id] || id;
+  const scen = !L.multi ? "" : id === "plain" ? scenarios().find((x) => x.id === state.run?.scen)?.label || "" : "场景三";
+  const model = $("[data-model]", L.el)?.textContent || modelLabel();
+  const tiles = S.devs.map(({ dev, s }) => {
+    const d = deviceOf(dev);
+    return `<div class="cdev dev--${esc(dev)}" data-dev="${esc(dev)}"><span class="cdev__ic">${ICON(d.icon)}<em class="cdev__badge"></em></span><b>${esc(d.label)}</b><small>${esc(s.kind_label || kindOf(d.kind).label)}</small></div>`;
+  }).join("");
+  const blocks = S.devs.map(({ dev, s, shown, more }) => {
+    const d = deviceOf(dev), K = kindOf(d.kind);
+    if (s.missing) return `<div class="cblk cblk--miss" data-blk="${esc(dev)}">${ICON("x")}<span>未收到${esc(spaced(d.label))}的数据</span></div>`;
+    const cards = shown.map((e, j) => {
+      const l = recLabel(e);
+      const pic = single && e.kind === "photo" ? `<img src="${esc(e.thumb || photoUrl(e.id, "thumb"))}" alt="" decoding="async">` : "";
+      return `<span class="ccard" data-card="${j}" title="${esc(l.title)}">${pic}<time>${esc(l.date)}</time><span>${esc(l.text)}</span></span>`;
+    }).join("") + (more ? `<span class="ccard ccard--more" data-card="${shown.length}" data-more="${more}"><b>+${intText(more)}</b><span>条</span></span>` : "");
+    return `<div class="cblk cblk--dev dev--${esc(dev)}" data-blk="${esc(dev)}"><div class="cblk__head"><i class="cblk__sw"></i><b>${esc(d.label)} · ${esc(s.kind_label || K.label)}</b><span><b data-n>0</b> ${K.unit}</span><span>约 <b data-t>0</b> token</span>${s.images ? `<span>另附 ${intText(s.images)} 张图</span>` : ""}</div>${s.records ? `<div class="cblk__cards">${cards}</div>` : `<p class="cblk__none">没有检索到相关记录</p>`}</div>`;
+  }).join("");
+  const miss = S.devs.filter((D) => D.s.missing).length;
+  const verdict = miss ? `<span class="cside__verdict bad">${ICON("x")}缺 ${miss} 台设备的数据</span>`
+    : single ? `<span class="cside__verdict ok">${ICON("check")}${esc(recCount(c.kind, c.records))}</span>`
+    : `<span class="cside__verdict ok">${ICON("check")}${S.devs.length} / ${S.devs.length} 台设备</span>`;
+  return `<section class="cside cside--${esc(id)}" data-side="${esc(id)}">
+    <header class="cside__head"><span class="cside__tag">${ICON(LANES[id]?.icon || "cpu")}${esc(tag)}</span>${scen ? `<span class="cside__scen">${esc(scen)}</span>` : ""}<span class="cside__tee">${ICON("lock")}在机密计算环境内组装</span></header>
+    <div class="cdevs">${tiles}</div>
+    <div class="cwin">
+      <div class="cwin__bar"><span class="cwin__label">${ICON("layers")}上下文窗口</span><i class="cwin__meter"><i data-meter></i></i><span class="cwin__tok">约 <b data-tok>0</b> token</span></div>
+      <div class="cwin__body">
+        <div class="cblk cblk--sys">${ICON("file-text")}<b>指令</b><span>回答规则</span><span class="cblk__t">约 ${tokText(c.system_tokens)} token</span></div>
+        ${blocks}
+        <div class="cblk cblk--q">${ICON("sparkles")}<b>问题</b><span class="cblk__qt">${esc(question)}</span><span class="cblk__t">约 ${tokText(c.question_tokens)} token</span></div>
+      </div>
+    </div>
+    <div class="cmodel"><i class="cmodel__wire"><i></i><i></i><i></i></i><span class="cmodel__chip">${ICON("brain")}${esc(model)}</span><span class="cmodel__send">送入模型 · 约 ${tokText(c.total_tokens)} token${c.images ? ` + ${intText(c.images)} 张图` : ""}</span></div>
+    <footer class="cside__end">${verdict}<button class="cside__full" type="button" data-full="${esc(id)}">查看全文${ICON("chevron-right")}</button></footer>
+  </section>`;
+}
+function renderShow() {
+  const P = lane("plain"), V = lane("v2");
+  const order = []; // the prompt's device order (the same in both lanes)
+  for (const L of [V, P]) for (const s of L.ctx.sections || []) if (!order.includes(s.device)) order.push(s.device);
+  const single = !P.multi;
+  const question = state.run?.question || $("#question").value.trim();
+  Object.assign(cshow, { single, scale: Math.max(1, P.ctx.total_tokens || 0, V.ctx.total_tokens || 0) });
+  cshow.sides = [P, V].map((L) => showSide(L, order, single));
+  $("#cshow-q").textContent = question;
+  $("#cshow").classList.toggle("cshow--single", single);
+  $("#cshow-sides").innerHTML = cshow.sides.map((S) => showSideHtml(S, single, question)).join("");
+  for (const S of cshow.sides) S.el = $(`#cshow-sides [data-side="${S.id}"]`);
+}
+const tokRender = (el, v) => { el.textContent = tokText(v); };
+const numRender = (el, v) => { el.textContent = intText(Math.round(v)); };
+function showTokens(S, n) {
+  S.tokens += n;
+  tweenTo($("[data-tok]", S.el), S.tokens, tokRender, 420);
+  $("[data-meter]", S.el).style.width = `${Math.min(100, (100 * S.tokens) / cshow.scale)}%`;
+}
+// a card (or the 「+N 条」 card) has landed: the section and the window count it
+function showLand(S, blk, recs, tokens) {
+  const n = $("[data-n]", blk), t = $("[data-t]", blk);
+  if (n) tweenTo(n, Number(n.dataset.v || 0) + recs, numRender, 300);
+  if (t) tweenTo(t, Number(t.dataset.v || 0) + tokens, tokRender, 300);
+  showTokens(S, tokens);
+}
+// a copy of the card flies from the device's icon into the card's place, larger on the way so it can be read
+function showFly(tile, card, dev, ms) {
+  const from = $(".cdev__ic", tile).getBoundingClientRect(), to = card.getBoundingClientRect();
+  if (!to.width) { card.classList.add("in"); return; }
+  const ghost = card.cloneNode(true);
+  ghost.classList.add("ccard--fly", "in", `dev--${dev}`);
+  Object.assign(ghost.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
+  $("#cshow").appendChild(ghost);
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  const anim = ghost.animate([
+    { transform: `translate(${dx}px, ${dy}px) scale(.3)`, opacity: 0 },
+    { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 16}px) scale(1.3)`, opacity: 1, offset: 0.45 },
+    { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
+  ], { duration: ms, easing: "cubic-bezier(.3,.7,.2,1)" });
+  anim.onfinish = () => { ghost.remove(); card.classList.add("in"); };
+}
+// how long a device's turn takes on one side; both sides wait for the longer one
+function showDeviceMs(D, { gap, fly }) {
+  if (D.s.missing || !D.s.records) return 700;
+  const cards = D.shown.length + (D.more ? 1 : 0);
+  return 220 + (cards - 1) * gap + fly + 200;
+}
+function showDevice(S, D, t0, { gap, fly }) {
+  const tile = $(`.cdev[data-dev="${D.dev}"]`, S.el), blk = $(`[data-blk="${D.dev}"]`, S.el);
+  if (!tile || !blk) return;
+  if (D.s.missing) { // not received: the device greys out, a red block drops into the window, no tokens
+    showAt(t0, () => { tile.classList.add("off"); $(".cdev__badge", tile).innerHTML = ICON("x"); });
+    showAt(t0 + 260, () => blk.classList.add("in"));
+    return;
+  }
+  showAt(t0, () => { tile.classList.add("lit"); blk.classList.add("in"); });
+  const cards = $$(".ccard", blk);
+  const per = (D.s.tokens || 0) / Math.max(1, D.s.records || 0);
+  if (!cards.length) showAt(t0 + 300, () => showLand(S, blk, 0, D.s.tokens || 0));
+  cards.forEach((card, j) => {
+    const recs = Number(card.dataset.more || 1), start = t0 + 220 + j * gap;
+    showAt(start, () => showFly(tile, card, D.dev, fly));
+    showAt(start + fly, () => showLand(S, blk, recs, per * recs));
+  });
+  const end = t0 + (cards.length ? 220 + (cards.length - 1) * gap + fly : 300);
+  showAt(end + 40, () => { tile.classList.remove("lit"); tile.classList.add("done"); $(".cdev__badge", tile).textContent = intText(D.s.records); });
+}
+function playShow() {
+  stopShow();
+  renderShow();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { endShow(); return; }
+  const sides = cshow.sides;
+  const pace = cshow.single ? { gap: CARD_GAP_MS * 2.4, fly: FLY_MS * 1.3 } : { gap: CARD_GAP_MS, fly: FLY_MS };
+  let t = 350;
+  showAt(t, () => sides.forEach((S) => { $(".cblk--sys", S.el).classList.add("in"); showTokens(S, S.c.system_tokens || 0); }));
+  t += 650;
+  sides[0].devs.forEach((_, i) => {
+    sides.forEach((S) => showDevice(S, S.devs[i], t, pace));
+    t += Math.max(...sides.map((S) => showDeviceMs(S.devs[i], pace)));
+  });
+  showAt(t, () => sides.forEach((S) => { $(".cblk--q", S.el).classList.add("in"); showTokens(S, S.c.question_tokens || 0); }));
+  t += 700;
+  // sent: the meter settles on the context's total (it also counts the short 「本次没有收到这台设备的数据」 lines)
+  showAt(t, () => sides.forEach((S) => {
+    $(".cwin", S.el).classList.add("glow");
+    $(".cmodel", S.el).classList.add("go");
+    const rest = (S.c.total_tokens || 0) - S.tokens;
+    if (Math.abs(rest) >= 0.5) showTokens(S, rest);
+  }));
+  showAt(t + 550, () => sides.forEach((S) => { $(".cwin", S.el).classList.add("sent"); $(".cmodel", S.el).classList.add("on"); }));
+  showAt(t + 1000, () => sides.forEach((S) => $(".cside__end", S.el).classList.add("in")));
+}
+function endShow() {
+  for (const S of cshow.sides) {
+    for (const D of S.devs) {
+      const tile = $(`.cdev[data-dev="${D.dev}"]`, S.el), blk = $(`[data-blk="${D.dev}"]`, S.el);
+      if (!tile || !blk) continue;
+      blk.classList.add("in");
+      if (D.s.missing) { tile.classList.add("off"); $(".cdev__badge", tile).innerHTML = ICON("x"); continue; }
+      tile.classList.add("done");
+      $(".cdev__badge", tile).textContent = intText(D.s.records);
+      for (const card of $$(".ccard", blk)) card.classList.add("in");
+      for (const [sel, v, f] of [["[data-n]", D.s.records, intText], ["[data-t]", D.s.tokens, tokText]]) {
+        const el = $(sel, blk);
+        if (el) { el.textContent = f(v || 0); el.dataset.v = v || 0; }
+      }
+    }
+    for (const b of $$(".cblk--sys, .cblk--q", S.el)) b.classList.add("in");
+    S.tokens = S.c.total_tokens || 0;
+    const tok = $("[data-tok]", S.el);
+    tok.textContent = tokText(S.tokens);
+    tok.dataset.v = S.tokens;
+    $("[data-meter]", S.el).style.width = `${Math.min(100, (100 * S.tokens) / cshow.scale)}%`;
+    $(".cwin", S.el).classList.add("sent");
+    $(".cmodel", S.el).classList.add("on");
+    $(".cside__end", S.el).classList.add("in");
+  }
+}
+function openShow() {
+  if (cshow.open || !lane("plain")?.ctx || !lane("v2")?.ctx) return;
+  closeDrawer();
+  cshow.open = true;
+  const el = $("#cshow");
+  el.hidden = false;
+  void el.offsetWidth; // laid out before the entrance starts
+  el.classList.add("on");
+  $(".cshow__stage", el).focus({ preventScroll: true });
+  playShow();
+}
+function closeShow() {
+  if (!cshow.open) return;
+  cshow.open = false;
+  stopShow();
+  closeDrawer();
+  const el = $("#cshow");
+  el.classList.remove("on");
+  setTimeout(() => { if (!cshow.open) { el.hidden = true; $("#cshow-sides").innerHTML = ""; } }, 260);
+}
 
 // ------------------------------------------------------------------ cloud view
 function renderProv() {
@@ -1894,6 +2229,24 @@ async function loadBench() {
       <div class="bover"><b class="${ov < 10 ? "good" : "warn"}">${ov >= 0 ? "+" : ""}${ov.toFixed(2)}%</b><span>95% 区间 ${ci[0].toFixed(1)} ~ ${ci[1].toFixed(1)}%</span></div>
       <div class="bbar"><div class="bbar__zero" style="left:${scale(0)}%"></div><div class="bbar__fill" data-w="${scale(ov)}"></div><div class="bbar__ci" style="left:${scale(ci[0])}%;width:${Math.max(0.5, scale(ci[1]) - scale(ci[0]))}%"></div><div class="bbar__limit" style="left:${scale(10)}%"><span>10% 上限</span></div></div>
       <div class="bnums"><div><label>常规检索均值</label><b>${s.plaintext_mean_ms.toFixed(3)} ms</b></div><div><label>密态检索均值</label><b>${s.cipher_mean_ms.toFixed(3)} ms</b></div><div><label>${esc(s.correctness_label || "正确性")}</label><b>${esc(s.correctness || "—")}</b></div></div>
+    </div>`;
+  }
+  // the same scenarios rerun on more or different data (the demo's own data included), same server and method
+  const chk = data.checks;
+  if (chk?.rows?.length) {
+    const cell = (c) => {
+      if (!c) return `<td class="na">—</td>`;
+      const v = c.pct;
+      // a mean below 0 here has a 95% interval across 0: the two are equal within measurement error
+      const tip = v < 0 ? `实测 ${v.toFixed(2)}%：95% 区间跨过 0，差异在测量误差内` : c.hi != null ? `95% 区间上限 ${c.hi.toFixed(1)}%` : "";
+      return `<td class="${v < 10 ? "good" : "warn"}" title="${esc(tip)}">${v < 0 ? "≈0" : `+${v.toFixed(2)}%`}</td>`;
+    };
+    html += `<div class="bcard bcard--wide card bchk">
+      <h4>${esc(chk.title)}</h4><p class="desc">${esc(chk.note || "")}</p>
+      <div class="bchk__scroll"><table>
+        <thead><tr><th></th>${chk.cols.map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr></thead>
+        <tbody>${chk.rows.map((r) => `<tr><th>${esc(r.name)}${r.tag ? ` <span class="tag">${esc(r.tag)}</span>` : ""}</th>${r.cells.map(cell).join("")}</tr>`).join("")}</tbody>
+      </table></div>
     </div>`;
   }
   host.innerHTML = html;
@@ -2529,6 +2882,7 @@ function init() {
   $("#lanes").addEventListener("click", (e) => {
     const laneEl = e.target.closest(".lane");
     if (!laneEl) return;
+    if (e.target.closest("[data-ctx]")) { openCtx(laneEl.dataset.lane); return; }
     const c = e.target.closest(".cite");
     if (c) {
       const n = Number(c.dataset.n), ev = lane(laneEl.dataset.lane)?.evidence || [];
@@ -2539,8 +2893,19 @@ function init() {
     const item = e.target.closest("[data-evlist] [data-i]");
     if (item) openEvidence(laneEl.dataset.lane, Number(item.dataset.i));
   });
+  // the context strip from the keyboard (Enter here must not start a run)
+  $("#lanes").addEventListener("keydown", (e) => {
+    const strip = e.target.closest?.("[data-ctx]");
+    if (!strip || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCtx(strip.closest(".lane").dataset.lane);
+  });
   $("#drawer-close").addEventListener("click", closeDrawer);
-  $("#scrim").addEventListener("click", closeDrawer);
+  $("#ctxpanel-close").addEventListener("click", closeDrawer);
+  ctxFit.observe($("#ctxpanel-body"));
+  // the second click of a double click on the strip lands on the scrim: it does not close the panel at once
+  $("#scrim").addEventListener("click", () => { if (performance.now() - ctxPanel.at > 400) closeDrawer(); });
   $$(".drawer__seg button").forEach((b) => b.addEventListener("click", () => {
     $$(".drawer__seg button").forEach((x) => x.classList.toggle("active", x === b));
     if (b.dataset.view === "cipher") cipherView(); else $("#drawer-body").innerHTML = drawer.plain;
@@ -2549,7 +2914,21 @@ function init() {
   $("#verdict-close").addEventListener("click", () => { $("#verdict").classList.remove("on"); document.body.classList.remove("scoreboard"); });
   $("#lanes").addEventListener("dblclick", () => document.body.classList.toggle("results"));
   $("#spy-q").addEventListener("keydown", (e) => { if (e.key === "Enter") spy(); });
+  // 模型拿到的上下文: the button (Enter on it opens the view, it does not start a run) and the view's controls
+  $("#ctxshow-btn").addEventListener("click", openShow);
+  $("#ctxshow-btn").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); });
+  $("#cshow-close").addEventListener("click", closeShow);
+  $("#cshow-replay").addEventListener("click", playShow);
+  $("#cshow").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) { closeShow(); return; } // the backdrop
+    const full = e.target.closest("[data-full]");
+    if (full) openCtx(full.dataset.full); // the drawer opens above the view; closing it comes back here
+  });
   document.addEventListener("keydown", (e) => {
+    if (cshow.open) { // the view is modal: Esc closes the drawer it opened, then the view; other keys do nothing
+      if (e.key === "Escape") { if ($("#drawer.on, #ctxpanel.on")) closeDrawer(); else closeShow(); }
+      return;
+    }
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     if (e.key === "Escape") { closeDrawer(); hideCover(); }
     if (/^[0-9]$/.test(e.key)) selectPreset(e.key === "0" ? 9 : Number(e.key) - 1);

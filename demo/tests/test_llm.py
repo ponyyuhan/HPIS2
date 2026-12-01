@@ -533,6 +533,70 @@ class PromptTests(unittest.TestCase):
         self.assertTrue(prompts.citation_report("见[1][2]", [1, 2])["ok"])
 
 
+class ContextTests(unittest.TestCase):
+    """prompts.build_context: the 「模型上下文」 the page shows is the prompt the model is sent."""
+
+    def check_parts(self, messages, ctx) -> None:
+        from demo.tests.fakes import context_text
+
+        self.assertEqual(ctx["system"], messages[0]["content"])
+        user = messages[1]["content"]
+        if isinstance(user, list):  # photos with pictures: the text parts, in order
+            user = "".join(p["text"] for p in user if p["type"] == "text")
+        self.assertEqual(context_text(ctx), user)
+        for s in ctx["sections"]:
+            self.assertEqual(s["tokens"], round(prompts.estimate_tokens(s["text"])))
+        self.assertEqual(ctx["system_tokens"], round(prompts.estimate_tokens(ctx["system"])))
+        self.assertEqual(
+            ctx["total_tokens"], ctx["system_tokens"] + ctx["question_tokens"] + sum(s["tokens"] for s in ctx["sections"])
+        )
+        self.assertEqual(ctx["records"], sum(s["records"] for s in ctx["sections"]))
+        self.assertEqual(ctx["missing"], [s["device"] for s in ctx["sections"] if s["missing"]])
+
+    def test_mail(self) -> None:
+        messages, ctx = prompts.build_context("最终什么时候交付？", PromptTests.evidence, note="检索说明：放宽了时间。")
+        self.assertEqual(messages, prompts.build_messages("最终什么时候交付？", PromptTests.evidence, note="检索说明：放宽了时间。"))
+        self.check_parts(messages, ctx)
+        self.assertEqual(ctx["kind"], "mail")
+        self.assertEqual([(s["device"], s["label"], s["records"], s["missing"]) for s in ctx["sections"]], [("pc", "PC", 2, False)])
+        self.assertTrue(ctx["question"].startswith("检索说明：放宽了时间。"))
+        self.assertTrue(ctx["question"].endswith("问题：最终什么时候交付？"))
+        self.assertLessEqual(ctx["total_tokens"], prompts.MAX_CONTEXT_TOKENS)  # the estimate the budget uses
+        empty_messages, empty = prompts.build_context("问题？", [])
+        self.check_parts(empty_messages, empty)
+        self.assertEqual((empty["records"], empty["sections"][0]["text"]), (0, ""))
+
+    def test_photos_with_pictures(self) -> None:
+        photo = {"n": 1, "id": 3, "kind": "photo", "date": "2025-09-16 08:12", "title": "慕尼黑 · 玛利亚广场",
+                 "caption": "钟楼下的人群。", "place": "德国 慕尼黑", "image": b"\xff\xd8jpeg"}
+        messages, ctx = prompts.build_context("德国的照片", [photo, {**photo, "n": 2, "id": 4, "image": None}], kind="photo")
+        self.assertIsInstance(messages[1]["content"], list)
+        self.check_parts(messages, ctx)
+        self.assertEqual((ctx["images"], ctx["sections"][0]["images"], ctx["sections"][0]["device"]), (1, 1, "phone"))
+
+    def test_several_devices_one_not_received(self) -> None:
+        evidence = [
+            {**PromptTests.evidence[0], "n": 1, "device": "pc", "kind": "mail"},
+            {"n": 2, "id": 7, "device": "watch", "kind": "sport", "date": "2026-10-13", "title": "跑步", "body": "5 公里"},
+        ]
+        devices = [
+            {"id": "pc", "kind": "mail"},
+            {"id": "phone", "kind": "photo", "available": False},
+            {"id": "watch", "kind": "sport", "note": "检索说明：没有找到网球记录。"},
+            {"id": "car", "kind": "car"},
+        ]
+        messages, ctx = prompts.build_context("上海出差", evidence, kind="multi", devices=devices)
+        self.check_parts(messages, ctx)
+        self.assertEqual(ctx["system"], prompts.MULTI_PROMPT)
+        got = [(s["device"], s["label"], s["kind_label"], s["records"], s["missing"]) for s in ctx["sections"]]
+        self.assertEqual(got, [("pc", "PC", "邮件", 1, False), ("phone", "手机", "照片", 0, True),
+                               ("watch", "手表", "运动健康", 1, False), ("car", "车机", "用车出行", 0, False)])
+        self.assertEqual(ctx["missing"], ["phone"])
+        self.assertEqual(ctx["sections"][1]["text"], "【手机 · 照片】\n本次没有收到这台设备的数据。")
+        self.assertIn("检索说明：没有找到网球记录。", ctx["sections"][2]["text"])
+        self.assertIn("没有找到相关记录", ctx["sections"][3]["text"])
+
+
 class FakeOllama:
     """Ollama's native API as the demo uses it: /api/chat (NDJSON), /api/tags, /api/version.
 

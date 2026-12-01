@@ -645,6 +645,10 @@ class Engine:
         latency. Sleeping the latency once and then forwarding whatever had arrived meanwhile gave a
         search, decryption and evidence that finish within the latency (a few ms on a fast server) one
         and the same time, so the page showed 密态检索 0.00 s.
+
+        The ``context`` event (what the model is given, sent just before it is asked) is forwarded like
+        the others, on its own send time, but its bytes are not counted in ``edge_down``: a real HPIC keeps
+        the prompt inside the confidential computing environment.
         """
         received = 0
         first_token = None
@@ -664,8 +668,9 @@ class Engine:
                     wait, shift = shift, 0
                 if wait > 0:
                     await asyncio.sleep(min(wait, latency + 1))
-                received += size
                 kind = ev.pop("ev")
+                if kind != "context":  # the model's input, shown on the page; not part of the lane's reply
+                    received += size
                 if kind == "token":
                     if first_token is None:
                         first_token = run.t()

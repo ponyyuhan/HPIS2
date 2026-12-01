@@ -135,6 +135,24 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(set(evidence), {"plain", "v2"})
         self.assertTrue(evidence["v2"], "no evidence retrieved")
         self.assertEqual(evidence["plain"], evidence["v2"])
+        # 模型上下文: one context event per lane, just before the model (after the evidence, before the answer),
+        # built by the same code from the same evidence, so both lanes give the model the same context
+        contexts = {e["lane"]: e for e in events if e["type"] == "context"}
+        self.assertEqual(set(contexts), {"plain", "v2"})
+        self.assertEqual(sum(e["type"] == "context" for e in events), 2)
+        for lane, ctx in contexts.items():
+            order = [e["type"] for e in events if e.get("lane") == lane]
+            self.assertLess(order.index("evidence"), order.index("context"))
+            self.assertLess(order.index("context"), order.index("token"))
+            self.assertEqual([(s["device"], s["records"], s["missing"]) for s in ctx["sections"]],
+                             [("pc", len(evidence[lane]), False)])
+            self.assertEqual(ctx["missing"], [])
+            self.assertEqual(ctx["total_tokens"],
+                             ctx["system_tokens"] + ctx["question_tokens"] + sum(s["tokens"] for s in ctx["sections"]))
+            self.assertTrue(ctx["question"].startswith("问题：（今天是"), ctx["question"])  # as sent: dated
+            self.assertTrue(ctx["question"].endswith("过去三个月瀚海物流的事项有哪些？"), ctx["question"])
+        same = ("kind", "system", "system_tokens", "intro", "sections", "question", "question_tokens", "total_tokens")
+        self.assertEqual({k: contexts["plain"][k] for k in same}, {k: contexts["v2"][k] for k in same})
         verify = next(e for e in events if e["type"] == "verify")
         self.assertTrue(verify["identical"])
         finish = {e["lane"]: e for e in events if e["type"] == "finish"}

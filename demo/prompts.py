@@ -7,6 +7,9 @@ profile; the prompt is identical for Qwen and Gemma.  Evidence items look like
 attachments are trimmed so system prompt, evidence and question stay within
 about 6k tokens (estimated conservatively, see ``estimate_tokens``).
 
+``build_context`` returns the same messages together with what is in them, section
+by section (the page's 「模型上下文」); both lanes build their prompt there.
+
 ``parse_citations`` / ``citation_report`` read the ``[n]`` markers back.
 """
 
@@ -155,6 +158,33 @@ def build_messages(
     that carries ``image`` bytes becomes an image part right after its text,
     so the user message is then a list of parts (see demo.llm for the wire forms).
     """
+    return build_context(
+        question, evidence, max_context_tokens=max_context_tokens, kind=kind, note=note, devices=devices
+    )[0]
+
+
+def build_context(
+    question: str,
+    evidence: Sequence[Mapping[str, Any]],
+    *,
+    max_context_tokens: int = MAX_CONTEXT_TOKENS,
+    kind: str = "mail",
+    note: str | None = None,
+    devices: Sequence[Mapping[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``(messages, context)``: the messages of ``build_messages`` and what is in them.
+
+    ``context`` is built from the very strings the user message is joined from:
+    ``{"kind", "system", "system_tokens", "intro", "sections", "question",
+    "question_tokens", "total_tokens", "records", "images", "missing"}``.  The user
+    message is ``intro``, the sections' ``text`` and ``question`` (the note, if any,
+    and the question), joined by blank lines.  A section is one device's part:
+    ``{"device", "label", "kind_label", "records", "images", "tokens", "text",
+    "missing"}``; a device whose data the lane did not receive has ``missing`` true
+    and the line saying so as its text.  Tokens are ``estimate_tokens`` rounded;
+    ``question_tokens`` covers ``intro`` and ``question``, and ``total_tokens`` is the
+    sum of system, question and section tokens.
+    """
     if kind == "multi":
         return _build_multi_messages(question, evidence, devices, note)
     if kind != "mail":
@@ -166,8 +196,47 @@ def build_messages(
     overhead = estimate_tokens(SYSTEM_PROMPT) + estimate_tokens(intro) + estimate_tokens(outro) + _SAFETY_TOKENS
     overhead += estimate_tokens(extra)
     body = format_evidence(evidence, max_context_tokens - overhead) if evidence else ""
-    user = "\n\n".join(part for part in (intro, body, extra, outro) if part)
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    tail = "\n\n".join(part for part in (extra, outro) if part)
+    user = "\n\n".join(part for part in (intro, body, tail) if part)
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return messages, _context("mail", SYSTEM_PROMPT, intro, [_section(KIND_DEVICE["mail"], len(evidence), body)], tail)
+
+
+# ------------------------------------------------------------ what the model receives (「模型上下文」)
+
+KIND_DEVICE = {"mail": "pc", "photo": "phone", "sport": "watch", "car": "car"}  # whose data a kind is
+
+
+def _section(device: str, records: int, text: str, *, images: int = 0, missing: bool = False) -> dict[str, Any]:
+    label, kind_label = DEVICE_NAMES.get(device, (device, ""))
+    return {
+        "device": device,
+        "label": label,
+        "kind_label": kind_label,
+        "records": records,
+        "images": images,
+        "tokens": round(estimate_tokens(text)),
+        "text": text,
+        "missing": missing,
+    }
+
+
+def _context(kind: str, system: str, intro: str, sections: list[dict[str, Any]], tail: str) -> dict[str, Any]:
+    system_tokens = round(estimate_tokens(system))
+    question_tokens = round(estimate_tokens(intro) + estimate_tokens(tail))
+    return {
+        "kind": kind,
+        "system": system,
+        "system_tokens": system_tokens,
+        "intro": intro,
+        "sections": sections,
+        "question": tail,
+        "question_tokens": question_tokens,
+        "total_tokens": system_tokens + question_tokens + sum(s["tokens"] for s in sections),
+        "records": sum(s["records"] for s in sections),
+        "images": sum(s["images"] for s in sections),
+        "missing": [s["device"] for s in sections if s["missing"]],
+    }
 
 
 # ------------------------------------------------------------ other devices
@@ -194,22 +263,24 @@ KIND_PROMPTS = {
     ),
     "sport": (
         "你是个人运动健康问答助手。系统已在用户设备上解密并检索出与问题相关的几条手表记录"
-        "（单次运动、睡眠、日常数据和周报、月报），按编号作为证据提供给你。\n\n回答规则：\n"
+        "（单次运动、睡眠、日常数据、每小时活动、心率与血氧测量、站立提醒和周报、月报），按编号作为证据提供给你。\n\n回答规则：\n"
         + _COMMON_RULES.format(
             missing="记录中未找到",
             example="跑步12次[1]",
             label="跑步",
-            extra="6. 有周报、月报时优先引用其中的汇总数字；需要比较或合计时，逐条核对原始数字后再下结论。",
+            extra="6. 有周报、月报时优先引用其中的汇总数字；需要比较或合计时，逐条核对原始数字后再下结论。"
+            "每小时活动是当天日常数据按小时的拆分：全天或多天的数字用日常数据和周报、月报，不要与每小时活动重复相加。",
         )
     ),
     "car": (
         "你是个人用车出行问答助手。系统已在用户设备上解密并检索出与问题相关的几条车机记录"
-        "（行程、充电、导航、保养、提醒和周报、月报），按编号作为证据提供给你。\n\n回答规则：\n"
+        "（行程、充电、导航、保养、提醒、停车、车况、车锁、胎压、车辆自检、驾驶评分和周报、月报），按编号作为证据提供给你。\n\n回答规则：\n"
         + _COMMON_RULES.format(
             missing="记录中未找到",
             example="充电3次[1]",
             label="去过的地方",
-            extra="6. 有周报、月报时优先引用其中的汇总数字；需要比较或合计时，逐条核对原始数字后再下结论。",
+            extra="6. 有周报、月报时优先引用其中的汇总数字；需要比较或合计时，逐条核对原始数字后再下结论。"
+            "车况、充电进度、车锁等是某一时刻的状态记录：统计次数、里程和电量时以行程、充电记录和周报、月报为准。",
         )
     ),
 }
@@ -253,7 +324,7 @@ def _kind_block(item: Mapping[str, Any], n: int, kind: str, budget: float) -> st
     return "\n".join(lines)
 
 
-def _build_kind_messages(question, evidence, kind, note, max_context_tokens) -> list[dict[str, Any]]:
+def _build_kind_messages(question, evidence, kind, note, max_context_tokens):
     if kind not in KIND_PROMPTS:
         raise ValueError(f"unknown kind {kind!r}")
     question = _clean(question)
@@ -274,16 +345,19 @@ def _build_kind_messages(question, evidence, kind, note, max_context_tokens) -> 
             n = index
         blocks.append(_kind_block(item, n, kind, per_item))
     tail = "\n\n".join(part for part in (extra, outro) if part)
+    body = "\n\n".join(blocks)
+    pictures = sum(1 for x in images if isinstance(x, (bytes, bytearray)) and x) if has_images else 0
+    context = _context(kind, system, intro, [_section(KIND_DEVICE[kind], len(evidence), body, images=pictures)], tail)
     if not has_images:
-        user = "\n\n".join(part for part in (intro, "\n\n".join(blocks), tail) if part)
-        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        user = "\n\n".join(part for part in (intro, body, tail) if part)
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}], context
     parts: list[dict[str, Any]] = [{"type": "text", "text": intro}]
     for block, image in zip(blocks, images):
         parts.append({"type": "text", "text": "\n\n" + block})
         if isinstance(image, (bytes, bytearray)) and image:
             parts.append({"type": "image", "data": bytes(image), "mime": "image/jpeg"})
     parts.append({"type": "text", "text": "\n\n" + tail})
-    return [{"role": "system", "content": system}, {"role": "user", "content": parts}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": parts}], context
 
 
 # ------------------------------------------------------------ several devices (多端协同)
@@ -299,13 +373,13 @@ MULTI_PROMPT = """你是个人数据问答助手。用户的数据分别存在�
 3. 某台设备标明“本次没有收到这台设备的数据”时，这一段只写“未收到{设备}的数据，这部分无法回答”，不要用其他设备的记录代替。
 4. 某台设备有数据但证据里没有相关内容时，写“{设备}记录中未找到”。
 5. 每个事实后紧跟来源编号，如“10月13日[3]”；依据多条证据时写[1][2]。只引用给出的编号。
-6. 日期、地点、金额、数字和单位照抄证据，不换算，不四舍五入；地点写证据里的完整名称，不要简写成“机场”“公园”这类泛称。
+6. 日期、地点、金额、数字和单位照抄证据，不换算，不四舍五入；地点写证据里的完整名称，不要简写成“机场”“公园”这类泛称。手表的每小时活动是当天日常数据的拆分，车机的车况、车锁等是某一时刻的状态：全天的步数、行程次数和里程以日常数据、行程记录和周报、月报为准，不要重复相加。
 7. 开门见山，不寒暄，不复述问题，不写推理过程。
 8. 问题前的“今天是…”只用来换算“去年”“上个月”这类说法。
 全文一般不超过300字。"""
 
 
-def _build_multi_messages(question, evidence, devices, note) -> list[dict[str, Any]]:
+def _build_multi_messages(question, evidence, devices, note):
     """One section per device: its evidence, "no evidence", or "no data received" (HPIC 1.0)."""
     question = _clean(question)
     sections = []
@@ -314,7 +388,7 @@ def _build_multi_messages(question, evidence, devices, note) -> list[dict[str, A
         label, kind_label = DEVICE_NAMES.get(did, (did, ""))
         head = f"【{label} · {kind_label}】"
         if not dev.get("available", True):
-            sections.append(f"{head}\n本次没有收到这台设备的数据。")
+            sections.append(_section(did, 0, f"{head}\n本次没有收到这台设备的数据。", missing=True))
             continue
         lines = [head]
         if _clean(dev.get("note")):
@@ -328,11 +402,12 @@ def _build_multi_messages(question, evidence, devices, note) -> list[dict[str, A
         else:
             per_item = min(_ITEM_TOKENS, DEVICE_TOKENS / len(items))
             lines.extend(_kind_block(item, int(item.get("n", i)), kind, per_item) for i, item in enumerate(items, 1))
-        sections.append("\n".join(lines))
+        sections.append(_section(did, len(items), "\n".join(lines)))
     intro = f"证据（按设备分组，共{len(evidence)}条，按编号引用）：" if evidence else "证据：无。"
     tail = "\n\n".join(part for part in (_clean(note) if note else "", f"问题：{question}") if part)
-    user = "\n\n".join(part for part in (intro, "\n\n".join(sections), tail) if part)
-    return [{"role": "system", "content": MULTI_PROMPT}, {"role": "user", "content": user}]
+    user = "\n\n".join(part for part in (intro, "\n\n".join(s["text"] for s in sections), tail) if part)
+    messages = [{"role": "system", "content": MULTI_PROMPT}, {"role": "user", "content": user}]
+    return messages, _context("multi", MULTI_PROMPT, intro, sections, tail)
 
 
 def message_text(messages: Sequence[Mapping[str, Any]]) -> str:

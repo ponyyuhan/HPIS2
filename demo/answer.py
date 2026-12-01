@@ -132,12 +132,27 @@ async def generate(
     answer_s: float | None = None,
     devices: list[dict] | None = None,
 ):
-    """Yield {'type':'token'} events and finally one {'type':'done'} event.
+    """Yield one {'type':'context'} event, {'type':'token'} events and finally one {'type':'done'} event.
 
+    The context event is what the model receives (``prompts.build_context``: system prompt, one section
+    per device, question, token estimates), sent before the model is asked; it is left out only when
+    the prompt cannot be built (the answer is then the extract).
     ``devices`` (kind "multi"): the devices the answer covers, see prompts.build_messages."""
     key = _key(question, model, evidence, kind=kind, note=note, devices=devices)
     offline = os.environ.get("HPIS_DEMO_OFFLINE") == "1"
     record = _load(key)
+    # The model must resolve "上个月 / 下周 / 最近" against the data's "today".
+    weekday = "一二三四五六日"[config.AS_OF.weekday()]
+    dated = f"（今天是{config.AS_OF:%Y年%m月%d日}，星期{weekday}。）{question}"
+    messages, unbuilt = None, None
+    try:
+        from .prompts import build_context
+
+        messages, context = build_context(dated, evidence, kind=kind, note=note, devices=devices)
+    except Exception as exc:  # evidence the prompt cannot take: answered with the extract below
+        unbuilt = f"{type(exc).__name__}: {exc}"
+    else:
+        yield {"type": "context", **context}
     if offline and record:
         async for event in _replay(record):
             yield event
@@ -148,13 +163,10 @@ async def generate(
     try:
         if offline:
             raise RuntimeError("offline mode")
+        if messages is None:
+            raise RuntimeError(unbuilt)
         from .llm import stream_answer
-        from .prompts import build_messages
 
-        # The model must resolve "上个月 / 下周 / 最近" against the data's "today".
-        weekday = "一二三四五六日"[config.AS_OF.weekday()]
-        dated = f"（今天是{config.AS_OF:%Y年%m月%d日}，星期{weekday}。）{question}"
-        messages = build_messages(dated, evidence, kind=kind, note=note, devices=devices)
         stream = stream_answer(
             model,
             messages,

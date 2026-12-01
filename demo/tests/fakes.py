@@ -27,6 +27,12 @@ def _user_text(body: dict) -> str:
     return ""
 
 
+def context_text(ctx: dict) -> str:
+    """The user message a ``context`` event describes (its parts joined as prompts.build_context joins them)."""
+    sections = "\n\n".join(s["text"] for s in ctx["sections"])
+    return "\n\n".join(part for part in (ctx["intro"], sections, ctx["question"]) if part)
+
+
 def _chunk(text: str | None = None, finish: str | None = None) -> bytes:
     delta = {"content": text} if text is not None else {}
     body = {"model": "fake", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}

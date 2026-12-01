@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from demo.tests.fakes import FakeModel, _user_text
+from demo.tests.fakes import FakeModel, _user_text, context_text
 from demo.tests.fixtures import MULTI_PRESETS, make_devices
 from demo.tests.test_devices import ENV_KEYS, answer_text, by_type
 from demo.tests.test_pipeline import FakeEmbedder, make_mailbox
@@ -155,7 +155,37 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(len(uploads), start["batches"])
         self.assertEqual({e["device"] for e in uploads}, set(have))
         self.assertLess(finish["v2"]["edge_up"] * 10, finish["plain"]["edge_up"])
+        self.check_contexts(events, plan, hpic1, plain, v2, same=same)
         return plan, plain, v2
+
+    def check_contexts(self, events, plan, hpic1, plain, v2, *, same):
+        """模型上下文: each lane sends one context event before its model starts. Every device of the question has
+        a section in both lanes; HPIC 1.0's sections of the devices it did not receive say so and count as missing."""
+        contexts = {e["lane"]: e for e in by_type(events, "context")}
+        self.assertEqual(set(contexts), {"plain", "v2"})
+        self.assertEqual(len(by_type(events, "context")), 2)
+        for lane, found in (("plain", plain), ("v2", v2)):
+            ctx = contexts[lane]
+            self.assertEqual(ctx["kind"], "multi")
+            self.assertEqual([s["device"] for s in ctx["sections"]], plan["devices"])
+            self.assertEqual(ctx["missing"], [d for d in plan["devices"] if d not in hpic1] if lane == "plain" else [])
+            for s in ctx["sections"]:
+                self.assertEqual(s["records"], len(found.get(s["device"], [])), (lane, s["device"]))
+                self.assertEqual(s["missing"], "本次没有收到这台设备的数据" in s["text"], (lane, s["device"]))
+            self.assertEqual(ctx["records"], sum(len(ids) for ids in found.values()))
+            self.assertEqual(ctx["total_tokens"],
+                             ctx["system_tokens"] + ctx["question_tokens"] + sum(s["tokens"] for s in ctx["sections"]))
+            types = [e["type"] for e in events if e.get("lane") == lane]
+            self.assertLess(types.index("evidence"), types.index("context"))
+            self.assertLess(types.index("context"), types.index("token"))
+        # the same builder in both lanes: the same instructions and question
+        for key in ("system", "question", "system_tokens"):
+            self.assertEqual(contexts["plain"][key], contexts["v2"][key], key)
+        if same:  # a device both lanes have: the same records in its section
+            for s in contexts["plain"]["sections"]:
+                if not s["missing"]:
+                    twin = next(t for t in contexts["v2"]["sections"] if t["device"] == s["device"])
+                    self.assertEqual(s["records"], twin["records"], s["device"])
 
     async def watch_only(self, eng, model):
         before = len(model.requests)
@@ -180,6 +210,12 @@ class MultiTest(unittest.TestCase):
         complete = next(t for t in sent if t is not missing[0])
         for label in ("【PC · 邮件】", "【手机 · 照片】", "【手表 · 运动健康】", "【车机 · 用车出行】"):
             self.assertIn(label, complete)
+        # the context each lane shows is exactly what its model was sent
+        contexts = {e["lane"]: e for e in by_type(events, "context")}
+        self.assertEqual(context_text(contexts["plain"]), missing[0])
+        self.assertEqual(context_text(contexts["v2"]), complete)
+        systems = [body["messages"][0]["content"] for body in model.requests[before:]]
+        self.assertEqual(systems, [contexts["plain"]["system"]] * 2)
 
     async def phone_and_watch(self, eng):
         events = await self.ask(eng, QUESTION, ["phone", "watch"])

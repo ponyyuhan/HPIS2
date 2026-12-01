@@ -90,6 +90,11 @@
   --tc0: #0c8f7c; --tc1: #2f6fd1; --tc2: #6c5ce0; --tc3: #c2417e; --tc4: #5d8a0c;
   --tc5: #0e86a6; --tc6: #4f46e5; --tc7: #a62fb5; --tc8: #0f8a5f; --tc9: #5b6b82;
   --aid-1: #0c8f7c; --aid-2: #2f6fd1; --aid-3: #6c5ce0; --aid-4: #c2417e;
+  /* the devices in the 模型上下文 bar (in prompt order PC, 手机, 手表, 车机: neighbours stay apart for colour-blind
+     viewers too), each with the label ink that reads on it */
+  --dev-pc: #2a78d6; --dev-phone: #1baf7a; --dev-watch: #eda100; --dev-car: #6250d6;
+  --dev-pc-ink: #fff; --dev-phone-ink: #0b0b0b; --dev-watch-ink: #0b0b0b; --dev-car-ink: #fff;
+  --cshow-backdrop: rgba(28, 22, 14, .62); /* behind 模型拿到的上下文 */
   /* architecture diagram */
   --arch-box: rgba(255, 255, 255, .78);
   --arch-box-line: rgba(74, 56, 24, .16);
@@ -1052,6 +1057,9 @@ body.scoreboard main { padding-bottom: 1rem; }
   --tc0: #2fe3c4; --tc1: #5aa9ff; --tc2: #a594ff; --tc3: #f472b6; --tc4: #a3e635;
   --tc5: #22d3ee; --tc6: #818cf8; --tc7: #e879f9; --tc8: #34d399; --tc9: #94a3b8;
   --aid-1: #2fe3c4; --aid-2: #5aa9ff; --aid-3: #a594ff; --aid-4: #f472b6;
+  --dev-pc: #3987e5; --dev-phone: #199e70; --dev-watch: #c98500; --dev-car: #9085e9;
+  --dev-pc-ink: #04122a; --dev-phone-ink: #04122a; --dev-watch-ink: #04122a; --dev-car-ink: #04122a;
+  --cshow-backdrop: rgba(2, 6, 16, .8);
   --arch-box: rgba(255, 255, 255, .035);
   --arch-box-line: rgba(140, 170, 255, .24);
   --arch-chip: #0e1c3a;
@@ -1298,3 +1306,216 @@ body[data-mode="multi"] #device { display: none; }
 /* 多端协同, once a run starts: the drawing turns into one straight line and what is not on it fades out */
 .flow g { transition: opacity .45s ease; }
 .flow g.gone { opacity: 0 !important; pointer-events: none; }
+
+/* ------------------------------------------------------------ 模型上下文 */
+/* Under each lane's answer: what its model was given. One block per device as wide as its share of the tokens,
+   its record count inside; a red hatched 缺失 block (as wide as its label) for a device whose data the lane did
+   not receive; grey for the instructions and the question. A click opens the whole text in the panel. */
+.ctx { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head open" "bar bar"; align-items: center; gap: .3rem .6rem; margin-top: .55rem; padding: .36rem .5rem .42rem; border-radius: 11px; border: 1px solid var(--line); background: var(--well); cursor: pointer; animation: rise .4s both; transition: border-color .2s, box-shadow .2s; }
+.ctx:hover { border-color: color-mix(in srgb, var(--c) 45%, var(--line-2)); box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--c) 65%, transparent); }
+.ctx:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.ctx__head { grid-area: head; display: flex; align-items: center; gap: .45rem; min-width: 0; font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.ctx__title { flex: none; display: inline-flex; align-items: center; gap: .3rem; font-weight: 760; color: var(--text); }
+.ctx__title .i { color: var(--c); }
+.ctx__sum, .ctx__tok { flex: none; font-variant-numeric: tabular-nums; }
+.ctx__sum::before, .ctx__tok::before, .ctx__miss::before { content: "·"; margin-right: .45rem; color: var(--dim); font-weight: 400; }
+.ctx__miss { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-weight: 760; color: var(--risk-ink); }
+.ctx__open { grid-area: open; display: inline-flex; align-items: center; gap: .1rem; font-size: .76rem; font-weight: 720; color: var(--c); white-space: nowrap; }
+.ctx__open .i { width: 1rem; height: 1rem; }
+.cbar { display: flex; gap: 2px; min-width: 0; height: 1.2rem; }
+.ctx > .cbar { grid-area: bar; }
+.cseg { flex: 1 1 0; min-width: 2.25rem; display: flex; align-items: center; padding: 0 .4rem; border-radius: 4px; overflow: hidden; font-style: normal; font-size: .7rem; font-weight: 720; line-height: 1; white-space: nowrap; }
+.cseg > span { flex: none; display: inline-flex; align-items: center; gap: .28em; }
+.cseg .i { width: 1.1em; height: 1.1em; }
+.cseg em { font-style: normal; }
+.cseg b { font-family: var(--num); font-weight: 800; }
+.cbar.short .cseg:not(.sys) em { display: none; } /* not room for every name: icon and count */
+.cseg.bare > span { visibility: hidden; }
+.cseg.dev--pc { background: var(--dev-pc); color: var(--dev-pc-ink); }
+.cseg.dev--phone { background: var(--dev-phone); color: var(--dev-phone-ink); }
+.cseg.dev--watch { background: var(--dev-watch); color: var(--dev-watch-ink); }
+.cseg.dev--car { background: var(--dev-car); color: var(--dev-car-ink); }
+.cseg.sys { background: var(--track); color: var(--muted); }
+.cseg.miss { flex: none; color: var(--risk-ink); background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--risk) 24%, transparent) 0 3px, transparent 3px 7px), var(--risk-tint); outline: 1px dashed color-mix(in srgb, var(--risk) 75%, transparent); outline-offset: -1px; }
+.cseg.miss b { font-family: var(--cn); }
+/* a short answer card (1366 × 768, 多端协同): the strip is one row, the bar between its title and the chevron */
+@container answer (max-height: 19rem) {
+  .ctx { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "head bar open"; gap: .5rem; margin: .35rem -.3rem -.4rem; padding: .08rem .3rem; border-color: transparent; background: none; }
+  .ctx:hover { background: var(--well); }
+  .cbar { height: 1.1rem; }
+  .ctx__sum, .ctx__miss { display: none; }
+  .ctx__open { font-size: 0; }
+  /* and the evidence of several devices keeps to one row that scrolls sideways, as in 单端问答, so the strip
+     does not take the answer's lines */
+  .evlist--multi { flex-wrap: nowrap; max-height: none; overflow-x: auto; overflow-y: hidden; }
+}
+/* a card with room for little more than one line (单端问答 at 768 px while the flow drawing is on screen): the
+   streaming answer keeps that line; the strip shows once the results layout gives the card its room */
+@container answer (max-height: 10rem) { .ctx { display: none; } }
+
+/* the panel: the context exactly as the model received it */
+.drawer--ctx { width: min(48rem, 94vw); }
+.drawer--ctx[data-lane="plain"] { --c: var(--plain); }
+.drawer--ctx[data-lane="v2"] { --c: var(--v2); }
+.ctxp__title { margin: 0; display: inline-flex; align-items: center; gap: .5rem; font-size: 1.08rem; font-weight: 780; color: var(--text); }
+.ctxp__title .i { color: var(--c, var(--v2)); }
+.ctxp__lane { font-style: normal; font-size: .74rem; font-weight: 780; letter-spacing: .06em; padding: .14rem .55rem; border-radius: 7px; color: var(--c); background: color-mix(in srgb, var(--c) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 34%, transparent); }
+.ctxv { display: grid; gap: .8rem; }
+.ctxv__tee { margin: 0; display: flex; align-items: flex-start; gap: .55rem; padding: .65rem .85rem; border-radius: 12px; font-size: .88rem; line-height: 1.6; color: var(--ink-soft); background: var(--well); border: 1px solid var(--line); }
+.ctxv__tee .i { flex: none; width: 1.15rem; height: 1.15rem; margin-top: .12em; color: var(--c); }
+.ctxv__sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .4rem; margin-top: .2rem; }
+.ctxv__sum b { font-family: var(--num); font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; color: var(--text); }
+.ctxv__sum > span { font-size: .9rem; font-weight: 700; color: var(--muted); }
+.ctxv__sum em { font-style: normal; margin-left: .35rem; font-size: .88rem; color: var(--ink-soft); }
+.cbar--lg { height: 1.75rem; gap: 3px; }
+.cbar--lg .cseg { min-width: 2.6rem; padding: 0 .55rem; font-size: .8rem; border-radius: 5px; }
+.ctxv__sec { border: 1px solid var(--line); border-radius: 12px; background: var(--well); overflow: hidden; }
+.ctxv__sec > summary, .ctxv__qh { list-style: none; display: flex; align-items: center; gap: .45rem; padding: .55rem .8rem; font-size: .9rem; }
+.ctxv__sec > summary { cursor: pointer; }
+.ctxv__sec > summary::-webkit-details-marker { display: none; }
+.ctxv__sec > summary::after { content: ""; flex: none; width: .45rem; height: .45rem; margin: 0 .2rem 0 .3rem; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
+.ctxv__sec:not([open]) > summary::after { transform: rotate(-45deg); }
+.ctxv__sec summary .i, .ctxv__qh .i { flex: none; color: var(--muted); }
+.ctxv__sec summary b, .ctxv__qh b { font-weight: 760; color: var(--text); }
+.ctxv__sec summary em { margin-left: auto; font-style: normal; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ctxv__sw { flex: none; width: .72rem; height: .72rem; border-radius: 3px; background: var(--dev, var(--track)); }
+.ctxv__sec.dev--pc { --dev: var(--dev-pc); }
+.ctxv__sec.dev--phone { --dev: var(--dev-phone); }
+.ctxv__sec.dev--watch { --dev: var(--dev-watch); }
+.ctxv__sec.dev--car { --dev: var(--dev-car); }
+.ctxv__sec pre { margin: 0; padding: .7rem .9rem .85rem; border-top: 1px solid var(--line); background: var(--answer-bg); font-family: var(--cn); font-size: .84rem; line-height: 1.75; color: var(--ink-soft); white-space: pre-wrap; word-break: break-word; }
+.ctxv__sec--miss { border-color: color-mix(in srgb, var(--risk) 45%, transparent); background: var(--risk-tint); }
+.ctxv__sec--miss .ctxv__sw { background: repeating-linear-gradient(-45deg, var(--risk) 0 2px, transparent 2px 4px); outline: 1px dashed var(--risk); }
+.ctxv__sec--miss summary em { color: var(--risk-ink); font-weight: 720; }
+.ctxv__n { font-family: var(--num); font-weight: 800; color: var(--text); }
+.ctxv__h { font-weight: 800; color: var(--text); }
+.ctxv .miss { color: var(--risk); font-weight: 800; }
+.ctxv__intro { margin: .15rem 0 -.35rem; font-size: .84rem; color: var(--muted); }
+.ctxv__note { margin: 0; display: flex; align-items: center; gap: .4rem; padding: 0 .9rem .7rem; font-size: .8rem; color: var(--muted); background: var(--answer-bg); }
+.ctxv__foot { margin: 0; font-size: .78rem; color: var(--dim); text-align: right; }
+/* 性能对比: the same scenarios rerun on more or different data (a row per scenario, a column per run) */
+.bchk table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.bchk th, .bchk td { padding: .5rem .7rem; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.bchk thead th { font-size: .78rem; font-weight: 700; color: var(--muted); }
+.bchk tbody th { text-align: left; font-size: .9rem; font-weight: 700; }
+.bchk tbody tr:last-child > * { border-bottom: 0; }
+.bchk td { font-family: var(--num); font-size: 1rem; font-weight: 760; }
+.bchk td.good { color: var(--ok); }
+.bchk td.warn { color: var(--risk); }
+.bchk td.na { color: var(--muted); font-weight: 500; }
+.bchk__scroll { overflow-x: auto; }
+
+/* ------------------------------------------------------------ 模型拿到的上下文 (the 上下文 button) */
+/* the button: in the run toolbar, usable once both lanes have their context */
+.btn--ctx { color: var(--v2b); border: 1.5px solid color-mix(in srgb, var(--v2b) 42%, transparent); }
+.btn--ctx:not(:disabled) { animation: rise .35s both; }
+.btn--ctx:not(:disabled):hover { background: color-mix(in srgb, var(--v2b) 8%, var(--surface)); }
+.btn--ctx:disabled { color: var(--muted); border-color: var(--line-2); }
+/* the view: a stage on a dark backdrop, HPIC 1.0 left and HPIC 2.0 right */
+.dev--pc { --dev: var(--dev-pc); --dev-ink: var(--dev-pc-ink); }
+.dev--phone { --dev: var(--dev-phone); --dev-ink: var(--dev-phone-ink); }
+.dev--watch { --dev: var(--dev-watch); --dev-ink: var(--dev-watch-ink); }
+.dev--car { --dev: var(--dev-car); --dev-ink: var(--dev-car-ink); }
+.cshow { position: fixed; inset: 0; z-index: 46; display: grid; place-items: center; padding: 1rem 1.2rem; background: var(--cshow-backdrop); backdrop-filter: blur(6px); opacity: 0; transition: opacity .25s; }
+.cshow.on { opacity: 1; }
+.cshow__stage { position: relative; display: flex; flex-direction: column; gap: .7rem; width: min(94rem, 100%); height: min(52rem, 100%); padding: .95rem 1.25rem 1rem; border-radius: 22px; border: 1px solid var(--line-2); background: var(--card-bg); box-shadow: var(--shadow-lg); overflow: hidden; outline: none; transform: translateY(10px) scale(.985); transition: transform .32s cubic-bezier(.2,.8,.2,1); }
+.cshow.on .cshow__stage { transform: none; }
+.cshow__stage::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, var(--plain), #f0b14f 40%, #38bdf8 60%, var(--v2)); }
+.cshow__head { display: flex; align-items: center; gap: .8rem; }
+.cshow__titles { flex: 1; min-width: 0; }
+.cshow__titles h3 { margin: 0; font-size: 1.32rem; font-weight: 800; letter-spacing: .02em; }
+.cshow__q { margin: .2rem 0 0; font-size: .95rem; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cshow__q::before { content: "问题："; color: var(--muted); }
+.cshow__sides { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
+.cside { --c: var(--plain); --lg: var(--grad-plain); --tint: var(--plain-tint); display: flex; flex-direction: column; gap: .55rem; min-width: 0; min-height: 0; padding: .7rem .85rem .65rem; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--c) 34%, var(--line)); background: linear-gradient(180deg, var(--tint), transparent 9rem), var(--well); }
+.cside--v2 { --c: var(--v2); --lg: var(--grad); --tint: var(--v2-tint); }
+.cside__head { display: flex; align-items: center; gap: .6rem; min-width: 0; font-size: .86rem; }
+.cside__tag { flex: none; display: inline-flex; align-items: center; gap: .35rem; padding: .22rem .7rem; border-radius: 8px; font-weight: 800; letter-spacing: .04em; color: var(--on-accent); background: var(--lg); box-shadow: 0 6px 14px -8px var(--c); }
+.cside__scen { min-width: 0; font-weight: 780; color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cside__tee { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--muted); white-space: nowrap; }
+/* the devices the context draws on */
+.cdevs { display: flex; justify-content: center; gap: .7rem; }
+.cdev { position: relative; display: grid; justify-items: center; gap: .1rem; min-width: 4.7rem; padding: .35rem .55rem .3rem; border-radius: 12px; border: 1px solid var(--line); background: var(--answer-bg); color: var(--muted); transition: border-color .3s, box-shadow .3s, opacity .3s; }
+.cdev__ic { position: relative; display: grid; place-items: center; width: 2.15rem; height: 2.15rem; border-radius: 50%; background: var(--well-2); color: var(--ink-soft); transition: background .3s, color .3s; }
+.cdev__ic .i { width: 1.1rem; height: 1.1rem; }
+.cdev b { font-size: .8rem; font-weight: 760; color: var(--text); }
+.cdev small { font-size: .68rem; line-height: 1.2; }
+.cdev__badge { position: absolute; top: -.35rem; right: -.55rem; display: none; place-items: center; min-width: 1.15rem; height: 1.15rem; padding: 0 .28rem; border-radius: 999px; font-style: normal; font-family: var(--num); font-size: .68rem; font-weight: 800; box-shadow: 0 0 0 2px var(--answer-bg); }
+.cdev__badge .i { width: .72rem; height: .72rem; }
+.cdev.lit { border-color: var(--dev); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dev) 25%, transparent), 0 10px 22px -10px var(--dev); }
+.cdev.lit .cdev__ic { animation: cpulse .7s ease-in-out infinite; }
+.cdev.lit .cdev__ic, .cdev.done .cdev__ic { color: var(--dev-ink); background: var(--dev); }
+.cdev.done { border-color: color-mix(in srgb, var(--dev) 55%, var(--line)); }
+.cdev.done .cdev__badge { display: grid; color: var(--dev-ink); background: var(--dev); }
+.cdev.off { opacity: .6; border-style: dashed; }
+.cdev.off .cdev__ic { color: var(--dim); background: var(--track); }
+.cdev.off b, .cdev.off small { color: var(--dim); }
+.cdev.off .cdev__badge { display: grid; color: #fff; background: var(--risk); animation: pop .5s cubic-bezier(.2,.8,.2,1); }
+@keyframes cpulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--dev) 28%, transparent); } }
+/* the context window: what the model gets, filled block by block; the meter shares one scale across the sides */
+.cwin { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 14px; border: 1.5px solid color-mix(in srgb, var(--c) 34%, var(--line)); background: var(--answer-bg); overflow: hidden; transition: border-color .4s, box-shadow .4s; }
+.cwin__bar { display: flex; align-items: center; gap: .65rem; padding: .42rem .7rem; border-bottom: 1px solid var(--line); font-size: .8rem; color: var(--muted); }
+.cwin__label { flex: none; display: inline-flex; align-items: center; gap: .3rem; font-weight: 720; color: var(--ink-soft); }
+.cwin__label .i { color: var(--c); }
+.cwin__meter { flex: 1; height: .5rem; border-radius: 99px; background: var(--track); overflow: hidden; }
+.cwin__meter > i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--lg); transition: width .5s cubic-bezier(.2,.8,.2,1); }
+.cwin__tok { flex: none; white-space: nowrap; }
+.cwin__tok b { font-family: var(--num); font-size: 1.1rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.cwin__body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .38rem; padding: .5rem .6rem; overflow: hidden; }
+.cwin.glow { animation: cglow 1s ease-out; }
+.cwin.sent { border-color: color-mix(in srgb, var(--c) 70%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent), 0 0 30px -10px var(--c); }
+@keyframes cglow { 35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 30%, transparent), 0 0 46px -6px var(--c); } }
+.cblk { flex: none; border-radius: 9px; font-size: .8rem; opacity: 0; transition: opacity .4s, transform .45s cubic-bezier(.2,.8,.2,1); }
+.cblk.in { opacity: 1; transform: none; }
+.cblk--sys, .cblk--q { display: flex; align-items: center; gap: .45rem; min-width: 0; padding: .36rem .6rem; color: var(--muted); background: var(--well-2); transform: translateX(-26px); }
+.cblk--sys b, .cblk--q b { flex: none; font-weight: 760; color: var(--text); }
+.cblk--sys .i, .cblk--q .i { flex: none; }
+.cblk__t { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cblk__qt { min-width: 0; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cblk--dev { padding: .32rem .5rem .42rem .6rem; border-left: 3px solid var(--dev); background: color-mix(in srgb, var(--dev) 9%, var(--answer-bg)); }
+.cblk__head { display: flex; align-items: center; gap: .4rem; margin-bottom: .3rem; color: var(--muted); white-space: nowrap; }
+.cblk__head > b { color: var(--text); font-weight: 760; }
+.cblk__head > span::before { content: "·"; margin-right: .4rem; color: var(--dim); }
+.cblk__head > span b { font-family: var(--num); font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.cblk__sw { flex: none; width: .6rem; height: .6rem; border-radius: 2px; background: var(--dev); }
+.cblk__cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .3rem; }
+.cblk__none { margin: 0; font-size: .76rem; color: var(--dim); }
+.cblk--miss { display: flex; align-items: center; gap: .4rem; padding: .4rem .6rem; font-weight: 740; color: var(--risk-ink); background: var(--risk-tint); outline: 1.5px dashed color-mix(in srgb, var(--risk) 75%, transparent); outline-offset: -1.5px; transform: translateY(-16px); }
+.cblk--miss .i { flex: none; color: var(--risk); }
+/* a record the model saw: date and a short name (photos also their picture, when there is room) */
+.ccard { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; min-width: 0; height: 2.75rem; padding: .2rem .45rem; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--dev) 45%, var(--line)); background: var(--surface); box-shadow: 0 2px 6px -3px rgba(0, 0, 0, .3); visibility: hidden; }
+.ccard.in { visibility: visible; }
+.ccard time { font-family: var(--num); font-size: .68rem; font-weight: 700; line-height: 1.25; color: var(--dim); font-variant-numeric: tabular-nums; }
+.ccard > span { font-size: .79rem; font-weight: 650; line-height: 1.3; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccard--more { justify-items: center; color: var(--muted); background: var(--well-2); border-style: dashed; }
+.ccard--more b { font-family: var(--num); font-size: .84rem; line-height: 1.1; color: var(--text); }
+.ccard--more > span { font-size: .68rem; color: var(--muted); }
+.ccard--fly { position: fixed; z-index: 2; margin: 0; pointer-events: none; box-shadow: 0 14px 28px -10px rgba(0, 0, 0, .55), 0 0 0 2px color-mix(in srgb, var(--dev) 60%, transparent); }
+.cshow--single .cblk__cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+.cshow--single .ccard { height: 3.7rem; padding: .3rem .6rem; }
+.cshow--single .ccard > span { font-size: .8rem; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cshow--single .ccard:has(img) { grid-template-columns: auto minmax(0, 1fr); column-gap: .5rem; }
+.ccard img { grid-row: span 2; width: 2.4rem; height: 2.4rem; border-radius: 5px; object-fit: cover; }
+/* the model: the window goes down the wire into it */
+.cmodel { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .7rem; }
+.cmodel__wire { position: absolute; left: 50%; top: -.55rem; width: 2px; height: .62rem; margin-left: -1px; background: var(--line-2); }
+.cmodel__wire > i { position: absolute; left: -3px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); opacity: 0; }
+.cmodel.go .cmodel__wire > i { animation: cpkt .5s ease-in both; }
+.cmodel.go .cmodel__wire > i:nth-child(2) { animation-delay: .14s; }
+.cmodel.go .cmodel__wire > i:nth-child(3) { animation-delay: .28s; }
+@keyframes cpkt { 0% { opacity: 0; transform: translateY(-8px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(16px); } }
+.cmodel__chip { grid-column: 2; display: inline-flex; align-items: center; gap: .42rem; padding: .36rem 1rem; border-radius: 999px; border: 1.5px solid var(--line-2); background: var(--answer-bg); font-size: .9rem; font-weight: 760; color: var(--ink-soft); white-space: nowrap; transition: border-color .35s, box-shadow .35s, color .35s; }
+.cmodel__chip .i { color: var(--muted); transition: color .35s; }
+.cmodel.on .cmodel__chip { color: var(--text); border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 20%, transparent), 0 10px 24px -10px var(--c); }
+.cmodel.on .cmodel__chip .i { color: var(--c); }
+.cmodel__send { grid-column: 3; justify-self: start; min-width: 0; font-size: .82rem; font-weight: 760; color: var(--c); white-space: nowrap; opacity: 0; transform: translateX(-8px); transition: opacity .35s, transform .35s; }
+.cmodel.on .cmodel__send { opacity: 1; transform: none; }
+/* the end: how many of the question's devices the context covers, and the whole text in the drawer */
+.cside__end { display: flex; align-items: center; gap: .6rem; min-height: 1.7rem; visibility: hidden; opacity: 0; transform: translateY(6px); transition: opacity .4s, transform .4s, visibility .4s; }
+.cside__end.in { visibility: visible; opacity: 1; transform: none; }
+.cside__verdict { display: inline-flex; align-items: center; gap: .35rem; font-size: .95rem; font-weight: 800; }
+.cside__verdict.bad { color: var(--risk); }
+.cside__verdict.ok { color: var(--c); }
+.cside__full { margin-left: auto; display: inline-flex; align-items: center; gap: .1rem; padding: .25rem .5rem; border: 0; border-radius: 8px; background: none; font-size: .88rem; font-weight: 720; color: var(--c); cursor: pointer; }
+.cside__full:hover { background: color-mix(in srgb, var(--c) 12%, transparent); }
+@media (prefers-reduced-motion: reduce) { .cshow, .cshow * { transition: none !important; animation: none !important; } }

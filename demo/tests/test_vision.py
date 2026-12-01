@@ -16,7 +16,7 @@ from unittest import mock
 from aiohttp import web
 
 from demo import answer, llm, prompts
-from demo.tests.fakes import FakeModel
+from demo.tests.fakes import FakeModel, _user_text, context_text
 
 JPEG = b"\xff\xd8\xff\xe0fake-picture\xff\xd9"
 
@@ -252,6 +252,23 @@ class DeadlineTests(unittest.IsolatedAsyncioTestCase):
         events = await self.collect("正常的问题", first_token_s=3, answer_s=5)
         self.assertEqual(events[-1]["type"], "done")
         self.assertFalse(events[-1]["timed_out"])
+
+    async def test_context_comes_first_and_is_what_the_model_got(self) -> None:
+        events = await self.collect("正常的问题", first_token_s=3, answer_s=5)
+        self.assertEqual([e["type"] for e in events].count("context"), 1)
+        ctx = events[0]
+        self.assertEqual(ctx["type"], "context")
+        body = self.model.requests[-1]
+        self.assertEqual(ctx["system"], body["messages"][0]["content"])
+        self.assertEqual(context_text(ctx), _user_text(body))
+        self.assertIn("（今天是", ctx["question"])  # the question as sent, with the data's "today"
+        self.assertEqual([(s["device"], s["records"]) for s in ctx["sections"]], [("pc", 1)])
+
+    async def test_context_also_when_the_model_is_down(self) -> None:
+        with mock.patch.dict(os.environ, {"HPIS_LLM_QWEN_BASE_URL": "http://127.0.0.1:9/v1"}):
+            events = await self.collect("正常的问题")
+        self.assertEqual(events[0]["type"], "context")
+        self.assertTrue(events[-1]["fallback"])
 
     async def test_photo_extract_when_the_model_is_down(self) -> None:
         with mock.patch.dict(os.environ, {"HPIS_LLM_QWEN_BASE_URL": "http://127.0.0.1:9/v1"}):
