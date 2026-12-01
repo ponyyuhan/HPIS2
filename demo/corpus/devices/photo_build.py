@@ -17,6 +17,16 @@ text as long as their trip, outing or day still exists in the timeline; scenes o
 trip that lost all its photos (e.g. a trip moved to other dates) are filled again,
 and every everyday photo that lands on a day away from Beijing is replaced by
 exactly one new one. ``--fresh`` rebuilds the whole album from scratch.
+
+``--append --total N`` grows the album to N photos without touching it: every photo
+already in photo.jsonl keeps its id, record and image files byte for byte (its
+candidate need not be in the cache); new photos get the next ids in time order. They
+fill extra scenes on the existing trips (same days, inside the travel-day windows),
+the weekend outings of the timeline (inside the hours the car is there) and everyday
+Beijing days (no outing that day, at most two photos on a day off and one on a
+workday), never on PROTECTED days, and never a near-duplicate of a photo in the album.
+``--keep N`` (with --append) keeps photos 1..N and draws the rest again, so a re-run of
+the growth step gives the same album: ``--append --keep 397 --total 1040``.
 """
 
 from __future__ import annotations
@@ -35,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from demo.corpus.devices import life, sport  # noqa: E402
+from demo.corpus.devices import life  # noqa: E402
 from demo.corpus.devices.common import (  # noqa: E402
     OUT, WORK, cn_date, daterange, iso, read_jsonl, tz, weekday_cn, write_jsonl,
 )
@@ -86,6 +96,30 @@ POI = {  # place name -> (lat, lon)
     "郑东新区": (34.7600, 113.7300), "南山区": (22.5333, 113.9304), "深圳湾": (22.5110, 113.9500),
     "海河": (39.1360, 117.2030), "五大道": (39.1132, 117.1918),
 }
+POI.update({  # places of the extra scenes (--append)
+    "维克图阿连市场": (48.1351, 11.5763), "宁芬堡宫": (48.1583, 11.5033), "博物馆岛": (52.5169, 13.4019),
+    "铁桥": (50.1067, 8.6874),
+    "景福宫": (37.5796, 126.9770), "清溪川": (37.5690, 126.9780), "广藏市场": (37.5700, 126.9996),
+    "太宗台": (35.0527, 129.0857),
+    "千鸟渊": (35.6900, 139.7440), "新宿": (35.6938, 139.7034), "目黑川": (35.6440, 139.6990),
+    "东京塔": (35.6586, 139.7454), "筑地场外市场": (35.6655, 139.7707), "清水寺": (34.9949, 135.7850),
+    "哲学之道": (35.0236, 135.7944), "锦市场": (35.0050, 135.7650), "伏见稻荷大社": (34.9671, 135.7727),
+    "二年坂": (34.9963, 135.7808),
+    "天涯海角": (18.2940, 109.3500), "蜈支洲岛": (18.3110, 109.7560), "亚龙湾 酒店": (18.2300, 109.6400),
+    "个园": (32.3990, 119.4370), "古运河": (32.3930, 119.4450),
+    "武康路": (31.2080, 121.4380), "新天地": (31.2196, 121.4747), "豫园": (31.2272, 121.4921),
+    "拙政园": (31.3245, 120.6290), "大雁塔": (34.2192, 108.9643), "钟楼": (34.2610, 108.9423),
+    "颐和园": (39.9999, 116.2755), "圆明园": (40.0081, 116.2982), "北海公园": (39.9254, 116.3888),
+    "景山公园": (39.9254, 116.3967), "天坛公园": (39.8822, 116.4066), "故宫博物院": (39.9163, 116.3972),
+    "国家博物馆": (39.9050, 116.4014), "中国科学技术馆": (40.0034, 116.3922), "798艺术区": (39.9840, 116.4950),
+    "三里屯": (39.9365, 116.4547), "亮马河": (39.9502, 116.4728), "温榆河公园": (40.0326, 116.5200),
+    "奥林匹克森林公园": (40.0165, 116.3920), "朝阳公园": (39.9440, 116.4790), "玉渊潭公园": (39.9157, 116.3197),
+    "北京植物园": (40.0021, 116.2072), "香山公园": (39.9916, 116.1881), "雁栖湖": (40.4093, 116.6697),
+    "红螺寺": (40.3881, 116.6261), "八达岭长城": (40.3599, 116.0200), "慕田峪长城": (40.4319, 116.5704),
+    "古北水镇": (40.6560, 117.2500), "北戴河 海滨": (39.8270, 119.4860), "北戴河 鸽子窝公园": (39.8494, 119.5302),
+    "天津 市区": (39.1255, 117.1901), "天津 五大道": (39.1132, 117.1918), "北京世园公园": (40.4337, 115.9500),
+    "野鸭湖国家湿地公园": (40.4210, 115.8130), "首钢园": (39.9139, 116.1666),
+})
 LANDMARKS = {  # tokens that may appear in the model's landmark / caption for photos of that city
     "北京": ["长城", "故宫", "天坛", "颐和园", "北海", "景山", "鸟巢", "水立方", "国家大剧院", "央视", "国贸", "天安门", "八达岭", "慕田峪"],
     "上海": ["外滩", "东方明珠", "陆家嘴", "上海中心", "金茂", "环球金融", "黄浦江"],
@@ -247,17 +281,19 @@ class Scene:
     located_only: bool = False
     note: str = ""
     filled: list = field(default_factory=list)
+    window: tuple = ()  # ("HH:MM", "HH:MM") local: where the person can be (travel days, outing hours)
 
     @property
     def season(self) -> str:
         return SEASON_OF_MONTH[self.day.month]
 
 
-def _sc(trip, city, day, place, n, types, slot="day", tags=(), off=None, located_only=False, note=""):
+def _sc(trip, city, day, place, n, types, slot="day", tags=(), off=None, located_only=False, note="", window=()):
     country = CITY_INFO[city][0]
     if off is None:
         off = {"德国": 2, "韩国": 9, "日本": 9}.get(country, 8)
-    return Scene(trip, country, city, D(day), off, place, n, tuple(types), slot, tuple(tags), located_only, note)
+    return Scene(trip, country, city, D(day), off, place, n, tuple(types), slot, tuple(tags), located_only, note,
+                 window=tuple(window))
 
 
 def foreign_and_family_scenes() -> list[Scene]:
@@ -437,6 +473,283 @@ def outing_scenes() -> list[Scene]:
     return out
 
 
+# ---------------------------------------------------------------- extra scenes (--append)
+# No new photo lands here. The 多端协同 presets (multi_presets.json) read these days: 上海出差全记录
+# = the October 2026 Shanghai photos (徐汇滨江, 陆家嘴), 上周回顾 = the photos of 11-09 → 11-15 (蓝莓, 落叶).
+PROTECTED = [(D("2026-10-01"), D("2026-10-31"), "上海"), (D("2026-11-09"), D("2026-11-15"), None)]
+WHOLE_DAY = ("06:30", "23:00")
+
+
+def protected(d: dt.date, city: str | None = None) -> bool:
+    return any(a <= d <= b and (c is None or c == city) for a, b, c in PROTECTED)
+
+
+def _hhmm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def extra_trip_scenes() -> list[Scene]:
+    """More photos on the foreign and family trips, on their own days (local time).
+
+    Windows: lands in Munich 9/14 ~18:20 and leaves Frankfurt 9/19 17:55; Incheon 10/1 ~11:40,
+    takes the KTX back to Seoul on 10/6 and flies ~19:20; Haneda 4/3 ~12:50, leaves Kansai 4/8
+    ~15:10; Sanya 7/25 11:50 → 7/31 18:40; 扬州 flights land 09:55 and leave 18:40."""
+    g, k, j, s, y = "德国出差", "韩国旅游", "日本赏樱", "三亚度假", "春节回扬州"
+    A = WHOLE_DAY
+    S = [
+        _sc(g, "慕尼黑", "2025-09-14", "老城区", 1, ["夜景", "街景", "建筑"], "night", ("城市", "街道", "建筑", "广场"),
+            window=("19:40", "22:40")),
+        _sc(g, "慕尼黑", "2025-09-15", "慕尼黑展览中心", 2, ["会议展览", "室内", "建筑"], "day", ("会议", "展览", "大厅"),
+            window=A),
+        _sc(g, "慕尼黑", "2025-09-15", "老城区", 1, ["咖啡馆", "美食"], "breakfast", ("咖啡", "面包"), window=A),
+        _sc(g, "慕尼黑", "2025-09-15", "老城区", 1, ["夜景", "街景"], "night", ("城市", "街道", "建筑", "广场"), window=A),
+        _sc(g, "慕尼黑", "2025-09-16", "维克图阿连市场", 1, ["美食"], "noon", ("啤酒", "香肠", "面包", "水果"), window=A),
+        _sc(g, "慕尼黑", "2025-09-16", "老城区", 2, ["街景", "建筑", "地标"], "day", ("街道", "建筑", "老城", "广场"),
+            window=A),
+        _sc(g, "慕尼黑", "2025-09-16", "宁芬堡宫", 1, ["建筑", "地标", "公园"], "day", ("建筑", "宫殿", "公园"),
+            located_only=True, window=A),
+        _sc(g, "慕尼黑", "2025-09-16", "英国花园", 1, ["公园", "自然风光"], "morning", ("河", "树", "草地", "公园"), window=A),
+        _sc(g, "柏林", "2025-09-17", "米特区", 2, ["建筑", "地标", "街景"], "day", ("建筑", "街道", "地标", "广场"),
+            located_only=True, window=A),
+        _sc(g, "柏林", "2025-09-17", "博物馆岛", 1, ["建筑", "地标"], "day", ("建筑", "河", "桥"), located_only=True,
+            window=A),
+        _sc(g, "柏林", "2025-09-17", "米特区", 2, ["夜景"], "night", ("城市", "街道", "建筑", "塔"), window=A),
+        _sc(g, "柏林", "2025-09-17", "普伦茨劳尔贝格", 1, ["美食"], "dinner", ("啤酒", "香肠"), window=A),
+        _sc(g, "柏林", "2025-09-18", "施普雷河畔", 1, ["自然风光", "街景", "建筑"], "morning", ("桥", "建筑", "城市"),
+            window=("06:30", "13:30")),
+        _sc(g, "柏林", "2025-09-18", "米特区", 2, ["建筑", "街景", "地标"], "day", ("建筑", "街道", "地标"),
+            located_only=True, window=("06:30", "13:30")),
+        _sc(g, "法兰克福", "2025-09-18", "法兰克福 金融区", 1, ["夜景", "建筑"], "night", ("城市", "高楼"),
+            window=("19:30", "23:00")),
+        _sc(g, "法兰克福", "2025-09-19", "罗马广场", 2, ["建筑", "地标", "街景"], "day", ("木筋", "半木", "古建筑", "老城区", "传统建筑"),
+            window=("07:00", "15:00")),
+        _sc(g, "法兰克福", "2025-09-19", "美因河畔", 1, ["自然风光", "建筑", "街景"], "morning", ("桥", "城市", "建筑", "高楼"),
+            window=("06:30", "15:00")),
+        _sc(g, "法兰克福", "2025-09-19", "法兰克福 金融区", 1, ["建筑", "街景"], "day", ("高楼", "城市"),
+            window=("07:00", "15:00")),
+        _sc(k, "首尔", "2024-10-01", "明洞", 1, ["美食"], "dinner", ("烤肉", "拌饭"), window=("14:00", "22:30")),
+        _sc(k, "首尔", "2024-10-01", "明洞", 1, ["夜景", "街景"], "night", ("街道", "招牌", "霓虹", "城市"),
+            window=("14:00", "22:30")),
+        _sc(k, "首尔", "2024-10-02", "景福宫", 2, ["建筑", "地标"], "day", ("古建筑", "宫殿"), window=A),
+        _sc(k, "首尔", "2024-10-02", "北村韩屋村", 1, ["建筑", "街景"], "day", ("韩屋", "古建筑", "瓦片", "传统民居"), window=A),
+        _sc(k, "首尔", "2024-10-02", "广藏市场", 1, ["美食"], "noon", ("烤肉", "拌饭", "海鲜"), window=A),
+        _sc(k, "首尔", "2024-10-03", "清溪川", 1, ["夜景", "街景"], "evening", ("灯光", "城市", "桥", "街道"), window=A),
+        _sc(k, "首尔", "2024-10-03", "弘大", 1, ["夜景", "街景"], "night", ("街道", "霓虹", "招牌", "城市"), window=A),
+        _sc(k, "釜山", "2024-10-04", "海云台", 1, ["夜景"], "night", ("城市", "高楼", "海"), window=A),
+        _sc(k, "釜山", "2024-10-04", "海云台", 1, ["美食"], "dinner", ("海鲜", "烤肉"), window=A),
+        _sc(k, "釜山", "2024-10-05", "甘川洞文化村", 1, ["街景", "建筑"], "day", ("五颜六色", "彩色房屋", "彩色的房屋"), window=A),
+        _sc(k, "釜山", "2024-10-05", "太宗台", 1, ["自然风光", "海边"], "day", ("海", "礁石", "海边"), window=A),
+        _sc(k, "釜山", "2024-10-05", "广安里", 1, ["海边", "自然风光"], "dusk", ("海", "沙滩", "日落", "大桥"), window=A),
+        _sc(k, "首尔", "2024-10-06", "钟路区", 1, ["街景", "建筑"], "day", ("街道", "建筑", "屋顶"),
+            window=("11:00", "15:30")),
+        _sc(k, "首尔", "2024-10-06", "弘大", 1, ["美食"], "noon", ("烤肉", "拌饭"), window=("11:00", "15:30")),
+        _sc(j, "东京", "2025-04-03", "浅草", 2, ["建筑", "地标", "街景"], "day", ("寺", "灯笼", "街道", "屋顶"),
+            window=("14:30", "22:30")),
+        _sc(j, "东京", "2025-04-03", "东京晴空塔", 1, ["夜景", "地标"], "night", ("晴空塔", "塔", "城市"),
+            window=("14:30", "22:30")),
+        _sc(j, "东京", "2025-04-04", "千鸟渊", 2, ["花卉", "自然风光"], "morning", ("樱花",), window=A),
+        _sc(j, "东京", "2025-04-04", "新宿", 2, ["夜景", "街景"], "night", ("城市", "霓虹", "街道"), window=A),
+        _sc(j, "东京", "2025-04-04", "涩谷", 1, ["美食"], "dinner", ("拉面", "寿司", "料理"), window=A),
+        _sc(j, "东京", "2025-04-05", "目黑川", 2, ["花卉", "自然风光"], "dusk", ("樱花",), window=A),
+        _sc(j, "东京", "2025-04-05", "东京塔", 1, ["地标", "夜景", "建筑"], "night", ("塔",), window=A),
+        _sc(j, "东京", "2025-04-05", "筑地场外市场", 1, ["美食"], "breakfast", ("寿司", "海鲜", "料理"), window=A),
+        _sc(j, "京都", "2025-04-06", "清水寺", 2, ["建筑", "地标"], "day", ("寺", "古建筑"), window=A),
+        _sc(j, "京都", "2025-04-06", "哲学之道", 2, ["花卉", "自然风光"], "day", ("樱花",), window=A),
+        _sc(j, "京都", "2025-04-06", "锦市场", 1, ["美食"], "noon", ("料理", "抹茶", "寿司"), window=A),
+        _sc(j, "京都", "2025-04-07", "伏见稻荷大社", 1, ["建筑", "地标"], "morning", ("寺",), window=A),
+        _sc(j, "奈良", "2025-04-07", "东大寺", 1, ["建筑", "地标"], "day", ("寺",), window=A),
+        _sc(j, "奈良", "2025-04-07", "奈良公园", 1, ["花卉", "公园", "自然风光"], "day", ("樱花",), window=A),
+        _sc(j, "京都", "2025-04-07", "祇园", 1, ["夜景", "街景"], "night", ("灯笼", "街道", "夜景"), window=A),
+        _sc(j, "京都", "2025-04-08", "二年坂", 1, ["街景", "建筑"], "morning", ("古建筑", "石板路", "木结构", "传统建筑"),
+            window=("06:30", "11:30")),
+        _sc(s, "三亚", "2025-07-25", "第一市场", 1, ["美食"], "dinner", ("海鲜",), window=("13:00", "22:00")),
+        _sc(s, "三亚", "2025-07-26", "亚龙湾", 1, ["海边"], "morning", ("海滩", "清晨", "海"), window=A),
+        _sc(s, "三亚", "2025-07-26", "亚龙湾", 1, ["海边", "自然风光"], "day", ("海", "海水", "沙滩"), window=A),
+        _sc(s, "三亚", "2025-07-27", "三亚湾", 1, ["海边"], "day", ("海滩", "海", "沙滩"), window=A),
+        _sc(s, "三亚", "2025-07-30", "亚龙湾", 2, ["海边", "自然风光"], "day", ("海", "海水", "沙滩", "礁石"), window=A),
+        _sc(s, "三亚", "2025-07-26", "亚龙湾", 1, ["海边", "自然风光"], "dusk", ("日落", "海"), window=A),
+        _sc(s, "三亚", "2025-07-27", "天涯海角", 1, ["海边", "自然风光"], "day", ("礁石", "海", "海边"), window=A),
+        _sc(s, "三亚", "2025-07-28", "蜈支洲岛", 2, ["海边", "自然风光"], "day", ("海", "海水", "沙滩"), window=A),
+        _sc(s, "三亚", "2025-07-28", "亚龙湾", 1, ["美食"], "noon", ("椰子", "芒果", "热带水果", "海鲜"), window=A),
+        _sc(s, "三亚", "2025-07-29", "大东海", 1, ["海边"], "day", ("海滩", "海"), window=A),
+        _sc(s, "三亚", "2025-07-29", "亚龙湾 酒店", 1, ["室内", "海边"], "dusk", ("泳池", "酒店"), window=A),
+        _sc(s, "三亚", "2025-07-30", "椰梦长廊", 1, ["海边", "自然风光"], "dusk", ("椰子树", "棕榈", "日落"), window=A),
+        _sc(s, "三亚", "2025-07-31", "三亚湾", 1, ["海边"], "morning", ("海", "清晨", "海滩"), window=("06:00", "16:00")),
+    ]
+    # the three Spring Festivals of the mailbox: 年夜饭 on 除夕, lanterns, 瘦西湖, 早茶 / 个园
+    for eve, walk, lake, last, last_place in (("2024-02-09", "2024-02-11", "2024-02-12", "2024-02-13", "东关街"),
+                                              ("2025-01-28", "2025-01-30", "2025-01-31", "2025-02-01", "东关街"),
+                                              ("2026-02-16", "2026-02-17", "2026-02-18", "2026-02-20", "个园")):
+        S += [
+            _sc(y, "扬州", eve, "家中", 2, ["美食"], "dinner", ("年夜饭", "饺子", "中餐"), window=A),
+            _sc(y, "扬州", eve, "家中", 1, ["夜景"], "night", ("烟花", "灯笼"), window=A),
+            _sc(y, "扬州", walk, "东关街", 1, ["街景", "夜景"], "evening", ("灯笼", "老街", "青石板"), window=A),
+            _sc(y, "扬州", lake, "瘦西湖", 1, ["自然风光", "公园", "建筑"], "day", ("柳树", "古建筑", "亭", "五亭桥", "园林"),
+                window=A),
+        ]
+        if last_place == "个园":
+            S.append(_sc(y, "扬州", last, "个园", 1, ["自然风光", "建筑", "公园"], "day", ("庭园", "古建筑", "竹", "亭"),
+                         window=A))
+        else:
+            S.append(_sc(y, "扬州", last, "东关街", 1, ["美食"], "breakfast", ("早茶", "包子", "点心"), window=A))
+    return S
+
+
+BIZ_EXTRA = {  # city -> [(place, types, slot, required tags)] for the --append business scenes
+    "上海": [("陆家嘴", ["夜景", "地标", "建筑"], "evening", ("东方明珠", "摩天大楼", "天际线", "高楼")),
+             ("陆家嘴", ["建筑", "地标"], "day", ("东方明珠", "摩天大楼", "天际线", "高楼")),
+             ("外滩", ["夜景", "地标"], "evening", ("外滩", "黄浦江", "万国建筑", "欧式建筑")),
+             ("徐汇滨江", ["自然风光", "街景"], "morning", ("江边", "滨江", "江畔")),
+             ("虹桥", ["咖啡馆", "美食"], "day", ("咖啡",)),
+             ("虹桥", ["美食"], "noon", ("小笼", "点心", "包子", "汤包", "面条")),
+             ("武康路", ["街景", "建筑"], "day", ("梧桐", "老洋房", "洋房")),
+             ("新天地", ["街景", "夜景"], "evening", ("石库门", "街道", "餐厅")),
+             ("豫园", ["建筑", "地标", "夜景"], "evening", ("古建筑", "灯笼", "飞檐"))],
+    "苏州": [("金鸡湖", ["自然风光", "夜景"], "dusk", ("天际线", "高楼", "摩天轮")),
+             ("平江路", ["街景", "夜景"], "evening", ("灯笼", "古镇", "水乡", "小桥")),
+             ("苏州园区", ["会议展览", "室内"], "day", ("会议", "展览", "展厅")),
+             ("拙政园", ["自然风光", "建筑", "公园"], "day", ("亭", "古建筑", "园林", "假山", "荷")),
+             ("苏州园区", ["美食"], "noon", ("面条", "汤面", "小笼", "点心"))],
+    "杭州": [("西湖", ["夜景", "自然风光"], "evening", ("雷峰塔", "断桥", "西湖")),
+             ("西湖", ["自然风光", "公园"], "morning", ("柳树", "荷花", "断桥", "雷峰塔")),
+             ("滨江", ["街景", "建筑"], "day", ("高楼", "城市")),
+             ("钱塘江", ["自然风光"], "morning", ("江边", "大桥", "江面")),
+             ("滨江", ["咖啡馆", "美食"], "day", ("咖啡", "茶"))],
+    "西安": [("曲江", ["夜景", "建筑"], "night", ("古建筑", "灯笼", "飞檐")),
+             ("高新区", ["美食"], "noon", ("面条", "拉面", "肉夹馍", "凉皮", "饺子")),
+             ("高新区", ["会议展览", "室内"], "day", ("会议", "展厅")),
+             ("大雁塔", ["地标", "建筑", "夜景"], "dusk", ("宝塔", "古塔", "大雁塔")),
+             ("钟楼", ["夜景", "地标"], "night", ("古建筑", "钟楼", "飞檐"))],
+    "郑州": [("郑东新区", ["夜景", "建筑"], "evening", ("高楼", "摩天大楼", "天际线")),
+             ("郑东新区", ["美食"], "noon", ("面条", "烩面", "饺子", "中餐")),
+             ("郑东新区", ["会议展览", "室内"], "day", ("会议", "展厅")),
+             ("郑东新区", ["自然风光", "公园"], "morning", ("湖", "公园", "步道"))],
+    "深圳": [("南山区", ["建筑", "街景"], "day", ("高楼", "摩天大楼", "城市")),
+             ("深圳湾", ["自然风光", "海边"], "dusk", ("海湾", "海边", "海面")),
+             ("南山区", ["夜景"], "evening", ("高楼", "城市", "天际线"))],
+    "天津": [("海河", ["夜景"], "evening", ("河", "桥", "城市")),
+             ("五大道", ["街景", "建筑"], "day", ("洋楼", "别墅", "红砖", "欧式"))],
+}
+
+
+def extra_business_scenes() -> list[Scene]:
+    """0–2 more photos per domestic business trip, on a day and at an hour the person is there:
+    from 75 minutes after the flight lands (mailbox) to two hours before the flight home."""
+    rng = random.Random(f"{SEED}|biz-extra")
+    times = {f"{r[0]}-{r[8]}": (r[2], r[5]) for r in life._MAIL_TRIPS}  # landing, departure home
+    out = []
+    for t in life.TRIPS:
+        if t.purpose != "出差" or t.country != "中国":
+            continue
+        city = t.segments[0][0]
+        if city not in BIZ_EXTRA:
+            continue
+        arr, back = times.get(t.key, ("08:45", "18:05"))  # 天津: high-speed rail 08:05 → 08:40, back 18:05
+        k = rng.choice([0, 1, 1, 2, 2])
+        opts = BIZ_EXTRA[city][:]
+        rng.shuffle(opts)
+        for place, types, slot, tags in opts[:k]:
+            a, b = _minutes(SLOT_TIMES[slot][0]), _minutes(SLOT_TIMES[slot][1])
+            days = []
+            for d in t.days():
+                lo = _minutes(arr) + 75 if d == t.start else _minutes(WHOLE_DAY[0])
+                hi = _minutes(back) - 120 if d == t.end else _minutes(WHOLE_DAY[1])
+                if not protected(d, city) and min(b, hi) - max(a, lo) >= 30:
+                    days.append((d, lo, hi))
+            if days:
+                d, lo, hi = rng.choice(days)
+                out.append(_sc(t.label, city, d.isoformat(), place, 1, types, slot, tags, window=(_hhmm(lo), _hhmm(hi))))
+    return out
+
+
+# Outings far from home (car.py FAR): the car leaves at 07:20 instead of 09:10 (± 35 min) and, on a
+# day trip, heads home at 16:10 instead of 15:20 (± 50 min); the last day of a stay leaves at 14:20 ± 40.
+FAR_OUTINGS = {"mutianyu", "hongluo", "yanqi", "gubei", "badaling", "expo", "yeyahu", "tianjin", "beidaihe"}
+OUTING_EXTRA = {  # place key -> [(photo place, n, types, slot, required tags, months or None)] (--append)
+    "summer_palace": [("颐和园", 1, ["地标", "建筑", "公园", "自然风光"], "day", ("古建筑", "长廊", "亭", "宫殿", "琉璃"), None),
+                      ("颐和园", 1, ["自然风光", "公园"], "day", ("柳树", "荷花", "十七孔桥", "昆明湖"), None),
+                      ("颐和园", 2, ["花卉", "公园"], "day", ("花", "玉兰", "桃花"), (4, 5, 6, 7, 8, 9))],
+    "yuanmingyuan": [("圆明园", 1, ["公园", "自然风光"], "day", ("荷花", "遗址", "柳树", "石柱"), None),
+                     ("圆明园", 2, ["花卉", "公园"], "day", ("花", "荷花"), (4, 5, 6, 7, 8, 9))],
+    "beihai": [("北海公园", 1, ["公园", "自然风光", "建筑"], "day", ("荷花", "古建筑", "柳树", "琼华岛"), None),
+               ("北海公园", 2, ["花卉", "公园"], "day", ("花", "荷花"), (4, 5, 6, 7, 8, 9))],
+    "jingshan": [("景山公园", 1, ["地标", "建筑", "公园"], "day", ("古建筑", "宫殿", "亭", "琉璃", "红墙"), None),
+                 ("景山公园", 2, ["花卉", "公园"], "day", ("花",), (4, 5))],
+    "temple_heaven": [("天坛公园", 1, ["地标", "建筑", "公园"], "day", ("古建筑", "宫殿", "祈年殿", "琉璃"), None),
+                      ("天坛公园", 1, ["公园", "自然风光"], "day", ("柏树", "古树", "松柏"), None),
+                      ("天坛公园", 2, ["花卉", "公园"], "day", ("花",), (4, 5, 6, 7, 8, 9))],
+    "palace": [("故宫博物院", 1, ["地标", "建筑"], "day", ("宫殿", "红墙", "古建筑", "琉璃"), None),
+               ("故宫博物院", 1, ["室内"], "indoor", ("展柜", "展品", "青铜", "陶俑", "古董"), None)],
+    "museum": [("国家博物馆", 2, ["室内"], "indoor", ("展柜", "展品", "青铜", "陶俑", "古董"), None)],
+    "cstm": [("中国科学技术馆", 1, ["室内"], "indoor", ("展馆", "科技", "模型"), None)],
+    "798": [("798艺术区", 2, ["建筑", "街景"], "day", ("工业", "艺术", "建筑", "墙", "街道"), None)],
+    "sanlitun": [("三里屯", 1, ["街景", "建筑"], "day", ("街道", "建筑", "城市"), None),
+                 ("三里屯", 1, ["美食", "咖啡馆"], "noon", ("咖啡", "美食"), None)],
+    "liangma": [("亮马河", 2, ["自然风光", "街景", "公园"], "day", ("河畔", "城市", "高楼"), None)],
+    "wenyu": [("温榆河公园", 3, ["公园", "自然风光", "花卉"], "day", ("湿地", "芦苇", "草地", "树", "河", "花", "公园"), None)],
+    "olympic": [("奥林匹克森林公园", 3, ["公园", "自然风光", "花卉"], "day", ("树", "湖", "步道", "草地", "花", "公园"), None)],
+    "chaoyang_park": [("朝阳公园", 3, ["公园", "自然风光", "花卉"], "day", ("湖", "树", "草地", "花", "公园"), None)],
+    "yuyuantan": [("玉渊潭公园", 3, ["花卉", "公园"], "day", ("樱花",), (3, 4)),
+                  ("玉渊潭公园", 1, ["公园", "自然风光"], "day", ("湖", "柳树", "树", "公园"), (5, 6, 7, 8, 9, 10, 11))],
+    "botanical": [("北京植物园", 3, ["花卉", "公园"], "day", ("郁金香", "花", "温室", "植物"), (3, 4, 5, 6, 7, 8, 9, 10))],
+    "xiangshan": [("香山公园", 1, ["自然风光", "公园"], "day", ("红叶", "秋", "山"), (10, 11)),
+                  ("香山公园", 1, ["自然风光", "公园"], "day", ("山", "森林", "树", "步道"), (4, 5, 6, 7, 8, 9))],
+    "yanqi": [("雁栖湖", 1, ["自然风光"], "day", ("湖", "山"), (4, 5, 6, 7, 8, 9, 10))],
+    "hongluo": [("红螺寺", 1, ["自然风光", "建筑"], "day", ("寺", "山", "竹", "古建筑"), (4, 5, 6, 7, 8, 9, 10))],
+    "badaling": [("八达岭长城", 1, ["地标", "自然风光", "建筑"], "day", ("长城", "城墙"), None),
+                 ("八达岭长城", 1, ["自然风光"], "day", ("山", "秋", "红叶", "山峦"), None)],
+    "mutianyu": [("慕田峪长城", 1, ["地标", "自然风光", "建筑"], "day", ("长城", "城墙"), None),
+                 ("慕田峪长城", 1, ["自然风光"], "day", ("山", "秋", "红叶", "山峦"), None)],
+    "gubei": [("古北水镇", 1, ["夜景", "街景"], "evening", ("灯笼", "古镇"), None)],
+    "beidaihe": [("北戴河 海滨", 1, ["海边", "自然风光"], "dusk", ("海", "沙滩", "日落"), (6, 7, 8, 9, 10)),
+                 ("北戴河 海滨", 1, ["海边", "自然风光"], "day", ("海", "沙滩", "海边", "礁石"), (6, 7, 8, 9, 10)),
+                 ("北戴河 海滨", 1, ["美食"], "dinner", ("海鲜",), (6, 7, 8, 9, 10))],
+    "tianjin": [("天津 市区", 1, ["夜景"], "evening", ("河", "桥", "城市"), None),
+                ("天津 五大道", 1, ["街景", "建筑"], "day", ("洋楼", "别墅", "红砖", "欧式"), None)],
+    "expo": [("北京世园公园", 3, ["花卉", "公园"], "day", ("花", "植物"), (4, 5, 6, 7, 8, 9, 10))],
+    "yeyahu": [("野鸭湖国家湿地公园", 1, ["自然风光"], "day", ("湿地", "芦苇", "湖"), (4, 5, 6, 7, 8, 9, 10))],
+    "shougang": [("首钢园", 1, ["建筑", "地标"], "day", ("工业", "钢铁"), None)],
+}
+OUTING_EXTRA_LATER = {  # the 2nd, 3rd … day of a stay (car.py: 老虎石 on the middle day, 鸽子窝 on the morning home)
+    "beidaihe": [("北戴河 老虎石海上公园", 1, ["海边", "自然风光"], "day", ("海", "礁石", "沙滩", "海边"), (6, 7, 8, 9, 10)),
+                 ("北戴河 鸽子窝公园", 1, ["海边", "自然风光"], "day", ("海", "礁石", "海边", "清晨"), (6, 7, 8, 9, 10))],
+    "gubei": [("古北水镇", 1, ["街景", "建筑", "自然风光"], "morning", ("古镇", "灯笼", "老街", "石板路"), None)],
+    "yanqi": [("雁栖湖", 1, ["自然风光"], "morning", ("湖", "山", "清晨"), (4, 5, 6, 7, 8, 9, 10))],
+    "tianjin": [("天津 五大道", 1, ["街景", "建筑"], "day", ("洋楼", "别墅", "红砖", "欧式"), None)],
+}
+POI["北戴河 老虎石海上公园"] = (39.8169, 119.4895)
+
+
+def extra_outing_scenes() -> list[Scene]:
+    """More photos of the weekend outings, inside the hours the car has them there (see FAR_OUTINGS)."""
+    out = []
+    for o in life.OUTINGS:
+        specs = OUTING_EXTRA.get(o.place) or []
+        if not specs:
+            continue
+        p = life.P[o.place]
+        far = o.place in FAR_OUTINGS
+        for i in range(o.nights + 1):
+            d = o.date + dt.timedelta(days=i)
+            if protected(d, p.city):
+                continue
+            lo = (7 * 60 + 20 if far else 9 * 60 + 10) + 35 + p.mins + 15 if i == 0 else 8 * 60
+            if o.nights == 0:
+                hi = (16 * 60 + 10 if far else 15 * 60 + 20) - 50 - 15
+            elif i == o.nights:
+                hi = 14 * 60 + 20 - 40 - 15
+            else:
+                hi = 22 * 60 + 30
+            later = OUTING_EXTRA_LATER.get(o.place)
+            todo = specs if i == 0 else [later[(i - 1) % len(later)]] if later else []
+            for place, n, types, slot, tags, months in todo:
+                if months and d.month not in months:
+                    continue
+                out.append(_sc("周末出游", p.city, d.isoformat(), place, n, types, slot, tags,
+                               window=(_hhmm(lo), _hhmm(hi))))
+    return out
+
+
 # ---------------------------------------------------------------- candidates
 @dataclass
 class Cand:
@@ -532,8 +845,94 @@ def _time_ok(c: Cand, slot: str) -> bool:
     return (c.v.get("time") or "白天") in SLOT_TIMES[slot][2]
 
 
+# stricter rules for the photos --append adds (the album's own photos are kept as they are)
+PERSON_SUBJECT = re.compile(r"一位|一名|身着|身穿|人物|背影|滑雪者|骑行者|人影|游客|行人|乘客|男子|女子|孩子|小孩")
+ABSTRACT = re.compile(r"局部特写|材质|抽象|纹理特写|悬浮|动态效果|划破天际|流星|火箭|纯白背景|白色背景|白底|纯色背景|翻转")
+NEW_AVOID = re.compile(r"经幡|藏式|高山湖泊|冰川|黑色的沙滩|黑色沙滩|黑沙|地热|矿物沉积|犬|狗|猫|出租车|冲浪板|茅草|"
+                       r"车辆|仪表盘|卡车|废墟|舷窗外.{0,4}地面")
+NOT_IN_BEIJING = re.compile(r"摩天轮|过山车|游乐园|滑雪|雪道|灯塔|沙丘|仙人掌|椰|芦荟|柑橘|橘子|柠檬树|芭蕉|香蕉|扶桑|"
+                            r"三角梅|棕榈|巍峨|险峻|陡峭|雪峰|尖峰|高山|崎岖|岩峰")  # not at the parks of the story
+STILL_LIFE = re.compile(r"窗台|桌面|桌上|餐桌|花瓶|花束|包装纸|牛皮纸|包裹着|书本|书页|摊开的|旧书|眼镜|编织篮|花篮|篮子|"
+                        r"篮里|织物|布料|蕾丝|纱帘|窗帘|木质背景|大理石|托盘|瓷盘|盘中|盘子|抽屉|柜|干花|捧花|椅面|椅子上|"
+                        r"床上|一束.{0,12}花|容器|水桶|桶里|桶中")  # a still life, not a scene outdoors
+SEA = re.compile(r"海平面|海面|大海|海浪|海岸|海滩|沙滩|海边|海水|海湾")
+INLAND = {"北京", "慕尼黑", "柏林", "法兰克福", "首尔", "京都", "奈良", "西安", "郑州", "苏州", "杭州", "扬州"}
+RURAL_NEW = {"山", "山峦", "长城", "城墙", "红叶", "竹林", "竹子", "鹿", "寺", "海", "沙滩", "海边", "海滩", "礁石", "海水"}
+DARK_MEAN = 18  # mean luminance (0–255) below which a picture is a black frame on the page
+LUSH = re.compile(r"绿|嫩芽|新芽|茂密的(?:树叶|枝叶)|枝繁叶茂|郁郁葱葱")
+DEEP_AUTUMN = re.compile(r"深秋|秋色|秋季|秋日|秋天|秋叶|红叶|落叶|黄叶|枫叶|银杏|满地|橙色的树|"
+                         r"金黄.{0,3}(?:树|叶)|(?:树|叶).{0,6}金黄")
+WITHERED = re.compile(r"枯黄|枯草|光秃|枯树|枯枝|枯萎|没有树叶|无叶")
+FLOWER = re.compile(r"花卉|花朵|花瓣|花丛|花海|鲜花|开花|盛开|绽放|花簇|花枝|花蕾|花苞|花穗|小花|野花|落花|"
+                    r"(?:紫|粉|红|黄|蓝|白|橙)色的?花")
+BLOOM = [  # a flower named in the caption -> first and last (month, day) it blooms outdoors in north China
+    (r"梅花|蜡梅|腊梅", (1, 1), (3, 20)), (r"雪滴花|雪花莲", (2, 15), (3, 20)), (r"迎春", (3, 10), (4, 10)),
+    (r"水仙", (3, 15), (4, 20)), (r"玉兰", (3, 20), (4, 20)), (r"山桃|桃花|杏花", (3, 20), (4, 25)),
+    (r"樱花", (3, 20), (4, 30)), (r"海棠", (4, 1), (4, 30)), (r"郁金香", (4, 1), (5, 10)), (r"丁香", (4, 5), (5, 10)),
+    (r"紫藤", (4, 15), (5, 20)), (r"牡丹", (4, 15), (5, 20)), (r"鸢尾", (4, 20), (6, 10)), (r"雏菊", (4, 1), (6, 30)),
+    (r"芍药", (5, 1), (6, 5)), (r"羽扇豆|虞美人", (5, 1), (6, 30)), (r"月季|玫瑰|蔷薇", (5, 1), (10, 20)),
+    (r"薰衣草", (6, 1), (8, 15)), (r"绣球", (6, 1), (8, 31)), (r"荷花|睡莲|莲花|荷叶", (6, 1), (8, 31)),
+    (r"向日葵", (7, 1), (9, 15)), (r"格桑花|波斯菊", (7, 1), (10, 15)), (r"菊花", (9, 15), (11, 15)),
+]
+
+
+def _bloom_ok(txt: str, day: dt.date) -> bool | None:
+    """Whether the flowers in the caption bloom outdoors on that day; None = no flowers in it."""
+    md = (day.month, day.day)
+    for pat, first, last in BLOOM:
+        if re.search(pat, txt):
+            return first <= md <= last
+    if FLOWER.search(txt) and "芦苇" not in txt:
+        return (3, 20) <= md <= (10, 31)
+    return None
+
+
+def _lush_ok(c: Cand, day: dt.date) -> bool:
+    """North of the tropics, outdoors: flowers when they bloom (BLOOM), greenery from mid-April to
+    October, autumn colours from mid-October, withered plants from late October to March.
+    Indoor pictures, still lifes and bouquets are not tied to the season. Used for the photos
+    --append adds."""
+    txt = c.text
+    md = (day.month, day.day)
+    if c.v.get("time") == "室内" or VASE.search(txt) or STILL_LIFE.search(txt) or re.search(r"温室内|大棚内", txt):
+        return True
+    if DEEP_AUTUMN.search(txt) and not re.search(r"雪|冰", txt):
+        return (10, 10) <= md <= (11, 30)
+    bloom = _bloom_ok(txt, day)
+    if bloom is not None:
+        return bloom
+    if WITHERED.search(txt) and not LUSH.search(txt):
+        return md >= (10, 20) or md <= (3, 31)
+    if re.search(r"雪|冰", txt):
+        return True
+    if LUSH.search(txt) and not re.search(r"松|针叶|柏|竹", txt):
+        return (4, 10) <= md <= (10, 31)
+    return True
+
+
+def new_scene_ok(c: Cand, sc: Scene) -> bool:
+    """The extra rules a photo --append adds to a scene must also pass."""
+    txt = c.text
+    if NEW_AVOID.search(txt):
+        return False
+    if sc.city not in TROPICAL_CITIES and not _lush_ok(c, sc.day):
+        return False
+    if sc.city == "北京" and NOT_IN_BEIJING.search(txt):
+        return False
+    if sc.city in INLAND and SEA.search(txt):
+        return False
+    if URBAN_AVOID.search(txt) and not (set(sc.tags) & RURAL_NEW):
+        return False
+    outdoor = not ({"室内", "美食", "咖啡馆", "会议展览"} & set(sc.types))
+    return not (outdoor and (STILL_LIFE.search(txt) or c.v.get("time") == "室内"))
+
+
 def score(c: Cand, sc: Scene) -> float | None:
     if not _region_ok(c, sc.country) or not _season_ok(c, sc) or not _time_ok(c, sc.slot):
+        return None
+    if sc.window and slot_range(sc, c.v.get("time"), c.text) is None:
+        return None
+    if sc.window and not new_scene_ok(c, sc):
         return None
     lm_city = _landmark_city(c)
     if lm_city and lm_city != sc.city:
@@ -747,26 +1146,274 @@ def daily_assign(cands: list[Cand], used: set, target: int, runs, kept=()) -> li
     return out
 
 
+# everyday photos of --append: caps per type for the whole album (old and new everyday photos)
+APPEND_DAILY_QUOTA = {"花卉": 240, "自然风光": 245, "公园": 80, "美食": 100, "咖啡馆": 30, "室内": 80, "夜景": 55,
+                      "街景": 55, "建筑": 55, "会议展览": 20, "运动": 16, "交通出行": 14, "地标": 10}
+APPEND_SAKURA = 22
+SUNRISE = {1: (7, 35), 2: (7, 10), 3: (6, 30), 4: (5, 50), 5: (5, 10), 6: (4, 50), 7: (5, 5), 8: (5, 30), 9: (5, 55),
+           10: (6, 20), 11: (6, 55), 12: (7, 25)}  # Beijing, mid-month
+NEAR_HOME = ["大望京公园", "望京"]  # before and after work
+OFFICE_PARK, OFFICE = "中关村软件园", "中关村软件园 云帆大厦"
+DAY_OFF_PLACES = {
+    "公园": ["朝阳公园", "奥林匹克森林公园", "大望京公园", "温榆河公园", "亮马河"],
+    "自然风光": ["奥林匹克森林公园", "朝阳公园", "温榆河公园", "大望京公园", "亮马河"],
+    "花卉": ["朝阳公园", "元大都城垣遗址公园", "大望京公园", "奥林匹克森林公园", "温榆河公园"],
+    "运动": ["奥林匹克森林公园", "朝阳公园", "大望京公园"],
+    "美食": ["望京 家中", "望京", "三里屯"], "咖啡馆": ["望京SOHO", "三里屯", "望京"], "室内": ["望京 家中"],
+    "夜景": ["国贸CBD", "望京", "亮马河", "三里屯"], "街景": ["望京", "三里屯", "国贸CBD", "798艺术区"],
+    "建筑": ["国贸CBD", "望京SOHO", "798艺术区"], "交通出行": ["望京"], "地标": ["国贸CBD"], "会议展览": [OFFICE],
+}
+
+
+def _daily_options(d: dt.date, typ: str, tod: str, txt: str) -> list[tuple[int, int, list[str]]]:
+    """Where and when (local minutes lo..hi, places) an everyday photo of this kind fits on day d:
+    the office on workdays from 9 to 18, parks near home before or after work, daylight photos
+    before sunset and night photos after dark."""
+    ss = sunset("北京", d.month)
+    sr = SUNRISE[d.month][0] * 60 + SUNRISE[d.month][1]
+    work = life.is_workday(d)
+    home = ["望京 家中"]
+    opts = []
+    if typ == "会议展览":
+        return [(9 * 60 + 30, 17 * 60 + 30, [OFFICE])] if work else []
+    if tod == "夜晚":
+        if typ in ("美食", "室内", "咖啡馆"):
+            opts.append((max(ss + 30, 18 * 60 + 40), 21 * 60 + 50, home if typ != "咖啡馆" or work else ["三里屯", "望京"]))
+        else:
+            opts.append((ss + 40, 22 * 60 + 30, (NEAR_HOME + ["亮马河"]) if work else DAY_OFF_PLACES["夜景"]))
+        return opts
+    if typ in ("美食", "咖啡馆", "室内") or tod == "室内":
+        if typ == "美食":
+            opts.append((11 * 60 + 50, 13 * 60, [OFFICE_PARK]) if work else (11 * 60 + 30, 13 * 60 + 20, DAY_OFF_PLACES["美食"]))
+            if tod != "白天" or ss > 19 * 60:
+                opts.append((19 * 60 + 15, 20 * 60 + 40, home) if work else (17 * 60 + 50, 19 * 60 + 40, DAY_OFF_PLACES["美食"]))
+        elif typ == "咖啡馆":
+            opts += [(10 * 60, 11 * 60 + 30, [OFFICE_PARK]), (14 * 60, 16 * 60 + 30, [OFFICE_PARK])] if work else \
+                [(10 * 60, 17 * 60, DAY_OFF_PLACES["咖啡馆"])]
+        elif work:
+            opts += [(10 * 60, 17 * 60 + 30, [OFFICE]), (19 * 60 + 40, 22 * 60, home)]
+        else:
+            opts.append((9 * 60 + 30, 21 * 60 + 30, home))
+        return [o for o in opts if o[0] <= o[1]]
+    places = DAY_OFF_PLACES.get(typ) or ["望京"]
+    if tod == "清晨或傍晚":
+        dawn = (max(sr - 10, 5 * 60 + 30), sr + 50)
+        dusk = (ss - 30, ss + 10)
+        if work:
+            if dawn[1] <= 7 * 60 + 50:
+                opts.append((*dawn, NEAR_HOME))
+            opts.append((*dusk, NEAR_HOME if dusk[0] >= 18 * 60 + 40 else [OFFICE_PARK]))
+        else:
+            opts += [(*dawn, NEAR_HOME + ["朝阳公园", "奥林匹克森林公园"]), (*dusk, places)]
+        return opts
+    # daylight
+    if work:
+        if sr + 15 <= 7 * 60 + 20:
+            opts.append((max(sr + 15, 6 * 60 + 20), 7 * 60 + 45, NEAR_HOME))
+        opts.append((12 * 60, 13 * 60 + 20, [OFFICE_PARK]))
+        if ss - 10 >= 19 * 60 + 5:
+            opts.append((18 * 60 + 45, ss - 10, NEAR_HOME))
+    else:
+        opts.append((9 * 60, min(17 * 60 + 30, ss - 15), places))
+    return opts
+
+
+def _daily_options_lit(d: dt.date, typ: str, tod: str, txt: str) -> list[tuple[int, int, list[str]]]:
+    """_daily_options cut to the light the caption describes (see light_range)."""
+    light = light_range(txt, sunset("北京", d.month))
+    opts = _daily_options(d, typ, tod, txt)
+    if light:
+        opts = [(max(lo, light[0]), min(hi, light[1]), ps) for lo, hi, ps in opts]
+    return [o for o in opts if o[0] <= o[1]]
+
+
+def daily_append(cands: list[Cand], used: set, target: int, kept: list[tuple], blocked: set) -> list[tuple]:
+    """Everyday Beijing photos for --append: (cand, local datetime, place, "日常", "").
+
+    ``kept`` = (type, text, datetime, place) of the everyday photos already in the album; they
+    count against the per-type caps and the per-day limits. A day takes at most one everyday
+    photo on a workday and two on a day off, never on an outing day or a blocked day; a second
+    photo on a day keeps to the first one's place within three hours, or is 2.5 hours away from
+    it. Photos are not tied to watch runs (the watch data is built separately)."""
+    rng = random.Random(f"{SEED}|daily-append")
+    pool = []
+    for c in cands:
+        if c.pid in used or not _region_ok(c, "中国") or c.pool.get("city") not in (None, "北京"):
+            continue
+        typ = c.v.get("type") or ""
+        if typ in ("海边",) or _landmark_city(c) not in (None, "北京") or str(c.v.get("landmark") or "").strip():
+            continue
+        txt0 = f"{c.v.get('caption') or ''} {' '.join(map(str, c.v.get('tags') or []))}"
+        # (a 花海, a field of flowers in a park, is not the sea)
+        if re.search(r"山峰|山峦|群山|雪山|峡谷|(?<!花)海|岛|悬崖|荒野|森林深处|湖面倒映着山|郊野|乡间|田野|农田|牧场", txt0):
+            continue
+        # none of these in a park near home, at home or at the office (hills, a pagoda on a ridge, a mountain
+        # stream, a greenhouse, a mall or a station, the view from a plane or a car)
+        if re.search(r"山丘|丘陵|山坡|山脊|层峦叠嶂|山林|青山|宝塔|湍急|乱石|流经岩石|舷窗|机翼|车窗|挡风玻璃|玻璃穹顶|"
+                     r"空中步道|温室|大棚|扶梯|电梯|地铁|车站|站台|商场|卡座|吧台", txt0):
+            continue
+        if AERIAL.search(txt0) and c.pool.get("city") != "北京":
+            continue
+        da = DAILY_AVOID.search(txt0)
+        if da and not (da.group(0) == "静物" and typ in ("美食", "咖啡馆")):
+            continue
+        if ANIMAL_TXT.search(txt0) or re.search(r"村庄|城堡|麦田|麦穗|牧场", txt0):
+            continue
+        if NOT_IN_BEIJING.search(txt0) or NEW_AVOID.search(txt0) or re.search(r"帆船|游艇|码头|港口|雪橇", txt0):
+            continue
+        if typ == "美食" and not DAILY_FOOD.search(txt0):
+            continue
+        if "泳池" in txt0 and "室内" not in txt0:
+            continue
+        if int(c.v.get("quality") or 0) < 4:
+            continue
+        s = 5 * int(c.v.get("quality") or 0) + 2 * math.log10(c.pool.get("downloads", 0) + 10)
+        s -= {"有人物但看不清脸": 18, "远处小人物": 4}.get(c.v.get("people") or "无", 0)
+        s += {"美食": 6, "公园": 6, "花卉": 4, "咖啡馆": 6, "自然风光": 3, "夜景": 4, "室内": 3, "运动": 6}.get(typ, 0)
+        if c.pool.get("city") == "北京":
+            s += 30
+        pool.append((s, c))
+    pool.sort(key=lambda t: -t[0])
+    days = [d for d in daterange(life.START, life.END - dt.timedelta(days=1))
+            if life.in_beijing(d) and not life.outing_on(d) and d not in blocked]
+    taken: dict[dt.date, list[tuple[int, str]]] = defaultdict(list)
+    for _typ, _txt, t, place in kept:
+        taken[t.date()].append((t.hour * 60 + t.minute, place))
+    per_type = Counter(typ for typ, _txt, _t, _p in kept)
+    sakura = sum("樱花" in txt for _typ, txt, _t, _p in kept)
+    out = []
+    for _s, c in pool:
+        if len(out) >= target:
+            break
+        typ = c.v.get("type") or "自然风光"
+        tod = c.v.get("time") or "白天"
+        txt = c.text
+        if per_type[typ] >= APPEND_DAILY_QUOTA.get(typ, 10) or ("樱花" in txt and sakura >= APPEND_SAKURA):
+            continue
+        if typ == "花卉" and tod == "夜晚":  # a flower in the dark is not an evening walk in the city
+            continue
+        # flowers in a vase or a still life with books and fabric: at home
+        still = typ != "美食" and bool(VASE.search(txt) or STILL_LIFE.search(txt))
+        when = "室内" if still else tod
+        months = {"春": [3, 4, 5], "夏": [6, 7, 8], "秋": [9, 10, 11], "冬": [12, 1, 2]}.get(c.v.get("season"),
+                                                                                          list(range(1, 13)))
+        if "樱花" in txt:
+            months = [3, 4]
+        elif re.search(r"雪|冰", txt.replace("雪滴花", "")):
+            months = [12, 1, 2]
+
+        def room(d, c=c, months=months, indoor=when == "室内"):
+            if d.month not in months or len(taken[d]) >= (1 if life.is_workday(d) else 2):
+                return False
+            return indoor or _lush_ok(c, d)  # what grows outdoors in Beijing on that day
+
+        open_days = [d for d in days if room(d)]
+        if typ == "会议展览":
+            groups = [[d for d in open_days if life.is_workday(d) and not taken[d]]]
+        elif typ in ("公园", "自然风光", "花卉", "运动"):
+            groups = [[d for d in open_days if not life.is_workday(d) and not taken[d]],
+                      [d for d in open_days if not life.is_workday(d)],
+                      [d for d in open_days if not taken[d]]]
+        else:
+            groups = [[d for d in open_days if not taken[d]], open_days]
+        placed = None
+        for group in groups:
+            rng.shuffle(group)
+            for d in group[:12]:
+                opts = _daily_options_lit(d, typ, when, txt)
+                if still:
+                    opts = [(lo, hi, ["望京 家中"]) for lo, hi, ps in opts if "望京 家中" in ps]
+                if not opts:
+                    continue
+                for _try in range(10):
+                    lo, hi, places = rng.choice(opts)
+                    place = rng.choice(places)
+                    if taken[d] and rng.random() < 0.7:  # mostly the same outing as the day's first photo
+                        p0 = taken[d][0][1]
+                        with_p0 = [o for o in opts if p0 in o[2]]
+                        if with_p0:
+                            lo, hi, _ = rng.choice(with_p0)
+                            place = p0
+                    m = rng.randint(lo, hi)
+                    if all((8 <= abs(m - m0) <= 180) if p0 == place else abs(m - m0) >= 150 for m0, p0 in taken[d]):
+                        placed = (d, m, place)
+                        break
+                if placed:
+                    break
+            if placed:
+                break
+        if not placed:
+            continue
+        d, m, place = placed
+        taken[d].append((m, place))
+        per_type[typ] += 1
+        sakura += "樱花" in txt
+        out.append((c, dt.datetime(d.year, d.month, d.day, m // 60, m % 60, tzinfo=tz(8)), place, "日常", ""))
+    return out
+
+
 # ---------------------------------------------------------------- times
 def sunset(city: str, month: int) -> int:
     h, m = SUNSET[month]
     return h * 60 + m + SUNSET_SHIFT.get(city, 0)
 
 
-def slot_time(sc: Scene, c: Cand, i: int, rng: random.Random) -> dt.datetime:
-    a, b, _ = SLOT_TIMES[sc.slot]
-    ah, am = life.hhmm(a)
-    bh, bm = life.hhmm(b)
-    lo, hi = ah * 60 + am, bh * 60 + bm
-    tod = c.v.get("time")
+def _minutes(hhmm: str) -> int:
+    h, m = life.hhmm(hhmm)
+    return h * 60 + m
+
+
+CUE_DUSK = re.compile(r"夕阳|日落|落日|晚霞|黄昏|余晖|暮色|傍晚")
+CUE_DAWN = re.compile(r"清晨|日出|朝阳|晨光|晨雾|黎明|破晓|早晨")
+CUE_SUN = re.compile(r"阳光|日光|自然光|烈日|蓝天|晴空|明亮的窗")
+CUE_NIGHT = re.compile(r"夜|月光|星空")
+
+
+def light_range(text: str, ss: int) -> tuple[int, int] | None:
+    """The hours the caption's own light allows (local minutes), from sunset ``ss``; None = no cue."""
+    dusk, dawn = bool(CUE_DUSK.search(text)), bool(CUE_DAWN.search(text))
+    if dusk and not dawn:
+        return ss - 60, ss + 20
+    if dawn and not dusk:
+        return 5 * 60, 9 * 60
+    if CUE_NIGHT.search(text) and not CUE_SUN.search(text):
+        return ss + 30, 23 * 60 + 30
+    if CUE_SUN.search(text) and not CUE_NIGHT.search(text):
+        return 5 * 60 + 30, ss - 10
+    return None
+
+
+def slot_range(sc: Scene, tod: str | None, text: str = "") -> tuple[int, int] | None:
+    """Local minutes [lo, hi] a photo of this time of day can take in the scene; None = impossible.
+
+    Scenes with a ``window`` (the extra scenes of --append) also keep daylight photos before
+    sunset and night photos well after it, and follow the light the caption describes
+    (a 夕阳 is not photographed at 8 in the morning, nor 阳光 on the floor at 9 in the evening)."""
+    lo, hi = _minutes(SLOT_TIMES[sc.slot][0]), _minutes(SLOT_TIMES[sc.slot][1])
+    ss = sunset(sc.city, sc.day.month)
     if sc.slot in ("evening", "dusk", "night") and tod in ("清晨或傍晚", "夜晚"):
-        ss = sunset(sc.city, sc.day.month)
         lo, hi = (ss - 25, ss + 15) if tod == "清晨或傍晚" else (max(lo, ss + 35), max(hi, ss + 120))
         hi = min(hi, 23 * 60 + 20)
     if sc.slot == "dusk" and tod == "夜晚":
         lo = max(lo, 18 * 60 + 40)
     if sc.slot == "dusk" and tod == "白天":
         hi = min(hi, 18 * 60)
+    if sc.window:
+        if tod == "夜晚":
+            lo = max(lo, ss + 35)
+        elif tod == "白天":
+            hi = min(hi, ss - 10)
+        light = light_range(text, ss)
+        if light:
+            lo, hi = max(lo, light[0]), min(hi, light[1])
+        lo, hi = max(lo, _minutes(sc.window[0])), min(hi, _minutes(sc.window[1]))
+        if lo > hi:
+            return None
+    return lo, hi
+
+
+def slot_time(sc: Scene, c: Cand, i: int, rng: random.Random) -> dt.datetime:
+    lo, hi = slot_range(sc, c.v.get("time"), c.text)
     m = rng.randint(lo, hi)
     d = sc.day
     return dt.datetime(d.year, d.month, d.day, m // 60, m % 60, tzinfo=tz(sc.offset))
@@ -859,7 +1506,7 @@ def keep_previous(prev: list[dict], by_pid: dict, scenes: list[Scene], runs, use
 
 
 def build() -> list[dict]:
-    from PIL import Image
+    from demo.corpus.devices import sport  # the runs on the watch (only this mode ties photos to them)
 
     cands = load_candidates()
     by_pid = {c.pid: c for c in cands}
@@ -916,47 +1563,218 @@ def build() -> list[dict]:
         p.unlink(missing_ok=True)
     recs = []
     for i, (c, t, country, city, place, trip, extra) in enumerate(rows, 1):
-        src = WORK / "img" / f"{c.pid}.jpg"
-        with Image.open(src) as im:
-            im = im.convert("RGB")
-            full = im.copy()
-            full.thumbnail((960, 960), Image.Resampling.LANCZOS)
-            full.save(img_dir / f"{i}.jpg", "JPEG", quality=QUALITY_FULL, optimize=True, progressive=False)
-            th = im.copy()
-            th.thumbnail((360, 360), Image.Resampling.LANCZOS)
-            th.save(th_dir / f"{i}.jpg", "JPEG", quality=QUALITY_THUMB, optimize=True)
-            w, h = full.size
-        files = {"file": f"photos/img/{i}.jpg", "thumb": f"photos/thumb/{i}.jpg", "width": w, "height": h,
-                 "bytes": (img_dir / f"{i}.jpg").stat().st_size}
+        files = _write_images(c, i, img_dir, th_dir)
         if c.pid in kept:
             old = kept[c.pid]
             rec = {"id": i, **{k: v for k, v in old.items() if k != "id"}} | files
             recs.append(rec)
             continue
-        name, lat, lon = place_for(city, place, c)
-        typ = c.v.get("type") or "自然风光"
-        if c.v.get("time") == "夜晚" and typ in ("街景", "建筑", "地标"):
-            typ = "夜景"
-        cap = str(c.v["caption"]).strip()
-        title = f"{city} · {name}" if name != city else city
-        rec = {
-            "id": i, "kind": "photo", "device": "phone", "date": iso(t), "title": title,
-            "text": _text(cap, t, country, city, name, trip, extra),
-            "fields": {"year": str(t.year), "month": f"{t.year}-{t.month:02d}", "country": country, "city": city,
-                       "type": typ, "trip": trip},
-            **files,
-            "place": {"name": name, "lat": lat, "lon": lon, "country": country, "city": city},
-            "caption": cap, "tags": _tags(c, typ),
-            "source": {"dataset": "Unsplash Lite", "id": c.pid,
-                       "photographer": f"{c.pool.get('name') or c.pool.get('user')} (@{c.pool.get('user')})",
-                       "url": c.pool.get("url") or f"https://unsplash.com/photos/{c.pid}",
-                       "license": "Unsplash License"},
-        }
-        recs.append(rec)
+        recs.append(_new_record(i, c, t, country, city, place, trip, extra, files))
     write_jsonl(OUT / "photo.jsonl", recs)
     write_attribution(recs)
     print(f"[photo] {'fresh build' if fresh else 'incremental'}: kept {len(kept)} previous photos "
           f"({len(kept_daily)} everyday), added {len(rows) - len(kept)}")
+    return recs
+
+
+def _write_images(c: Cand, i: int, img_dir: Path, th_dir: Path) -> dict:
+    """photos/img/{i}.jpg (long side 960) and photos/thumb/{i}.jpg (360) from the clean copy."""
+    from PIL import Image
+
+    with Image.open(WORK / "img" / f"{c.pid}.jpg") as im:
+        im = im.convert("RGB")
+        full = im.copy()
+        full.thumbnail((960, 960), Image.Resampling.LANCZOS)
+        full.save(img_dir / f"{i}.jpg", "JPEG", quality=QUALITY_FULL, optimize=True, progressive=False)
+        th = im.copy()
+        th.thumbnail((360, 360), Image.Resampling.LANCZOS)
+        th.save(th_dir / f"{i}.jpg", "JPEG", quality=QUALITY_THUMB, optimize=True)
+        w, h = full.size
+    return {"file": f"photos/img/{i}.jpg", "thumb": f"photos/thumb/{i}.jpg", "width": w, "height": h,
+            "bytes": (img_dir / f"{i}.jpg").stat().st_size}
+
+
+def _new_record(i: int, c: Cand, t: dt.datetime, country: str, city: str, place: str, trip: str, extra: str,
+                files: dict) -> dict:
+    name, lat, lon = place_for(city, place, c)
+    typ = c.v.get("type") or "自然风光"
+    if c.v.get("time") == "夜晚" and typ in ("街景", "建筑", "地标"):
+        typ = "夜景"
+    cap = str(c.v["caption"]).strip()
+    title = f"{city} · {name}" if name != city else city
+    return {
+        "id": i, "kind": "photo", "device": "phone", "date": iso(t), "title": title,
+        "text": _text(cap, t, country, city, name, trip, extra),
+        "fields": {"year": str(t.year), "month": f"{t.year}-{t.month:02d}", "country": country, "city": city,
+                   "type": typ, "trip": trip},
+        **files,
+        "place": {"name": name, "lat": lat, "lon": lon, "country": country, "city": city},
+        "caption": cap, "tags": _tags(c, typ),
+        "source": {"dataset": "Unsplash Lite", "id": c.pid,
+                   "photographer": f"{c.pool.get('name') or c.pool.get('user')} (@{c.pool.get('user')})",
+                   "url": c.pool.get("url") or f"https://unsplash.com/photos/{c.pid}",
+                   "license": "Unsplash License"},
+    }
+
+
+# Candidates turned down when the new photos were looked at (Unsplash id -> why); they never enter the album.
+REJECTED: dict[str, str] = {
+    "Uzd_GcItrPQ": "laundry-hung tenement, not 三里屯",
+    "Prly9i1ja8o": "rural wooden barn (offered as a Seoul hanok, then 798)",
+    "vNPSUhQgphE": "alpine lake with pebbles, not near the Great Wall",
+    "wvjvpRuqA7w": "pebble beach, Sanya's beaches are sand",
+    "zgcxHmxX-DA": "glowing art installation, not Munich's old town",
+    "lgvvFFplBHw": "staged flat-lay (books, bread, fruit)",
+    "nOHdp9g7HL0": "the same staged flat-lay series",
+    "M3uYC1UB-Tg": "flower wall before European ruins",
+    "G4WL7mQuZ3w": "hillside village, 平江路 is flat",
+    "wFHyTUJd-Sg": "Huangshan-like peaks, not 红螺寺",
+    "om-kOK1T_Og": "flower-tiered dome installation (offered for two places)",
+    "fno8-0HvTVA": "the same flower-tiered dome installation",
+    "2ddkmMNzJcU": "conceptual art (mirror shard on soil)",
+    "JW2WljgSlA0": "the same mirror series",
+    "Yr4-fZqIOwM": "European domed interior, not the office park",
+    "hcfyt4OHHgY": "European snowy street with iron balconies",
+    "1x9ElmBT7t0": "Mediterranean tiled courtyard",
+    "xdKvm8L3RWY": "produce scattered on concrete",
+    "CR-WoxtBJx0": "pebble stream, Beijing's lakes are frozen in February",
+    "U_ed4780TBM": "tents on a frozen lake",
+    "qgQIvS-FTQs": "concrete arch bridge over a rocky gorge",
+    "zn4Pl32WgWM": "abstract composite of a seedling",
+    "Au1eENDHD10": "styled pipe-rack wall, not a park",
+    "UhHDV3JhwxY": "Victorian greenhouse",
+    "vGhpfizChpY": "another city's lotus sculpture, not 望京",
+    "MdSMlzVyCKM": "pile of thistles",
+    "hsMxqh63j-0": "florist's boxes of roses",
+    "Ad3k0qobxzE": "open-water splash in late January",
+    "f8ZH5UNsP1M": "indoor cloud-forest dome",
+    "rkS1_3-UEec": "European arcaded facade",
+    "6SbFGnQTE8s": "meteor or rocket trail",
+    "4pxfaTdfDXQ": "flowers on a rusty truck",
+    "tXpEEuQYikg": "car dashboard",
+    "P6s8EbcSgmA": "plane above the clouds (taken from the air)",
+    "_o736AObRRA": "aircraft window view",
+    "I3AMPLzJjW8": "surfboards under a thatched roof",
+    "zgE8JG_pbt0": "taxi",
+    "uPPt6GzwgiU": "arid hills, not 亮马河",
+    "LITaF1ZlU-g": "sandy path with bamboo fences",
+    "r6Dc-Usvcjc": "dry cliff coast, not tropical Sanya",
+    "J7y4TE-PUmE": "alpine tarn among crags, not 雁栖湖",
+    "kRpYCajakTU": "Nordic granite shore, not tropical Sanya",
+    "mURpPcK9YCY": "Asian-style neon signs, not Munich's old town",
+    "fNXSqpC5T9s": "Rakotz-style gorge bridge in Saxony, not Frankfurt's Main",
+    "jcuBUfo8Vts": "Jiufen's teahouse (Taiwan), not 古北水镇",
+    "iYDWJS5-QQ4": "Paris landmark facade, not 798",
+    "IIo-Zt3BYQw": "upside-down skyscraper",
+    "5mmngbWIflg": "Dolomite peaks, not 雁栖湖",
+    "AHsPeCugLzo": "jacaranda-like blossom in October",
+    "UD72gxXTOMM": "autumn larch on 1 September",
+    "rxdNnhMPRGE": "studio lily on white",
+    "AiTE9NFQZ3I": "florist's buckets of roses",
+}
+NEAR_DUPLICATE = 6  # dHash bits: at most this many differ = the same picture (another crop or a burst shot)
+
+
+def _image_stats(path: Path) -> tuple[int, float]:
+    """(64-bit difference hash, mean luminance) of a picture."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        gray = im.convert("L")
+        mean = sum(i * n for i, n in enumerate(gray.histogram())) / (gray.width * gray.height)
+        small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+        px = [small.getpixel((x, y)) for y in range(8) for x in range(9)]
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            bits = (bits << 1) | (px[row * 9 + col] > px[row * 9 + col + 1])
+    return bits, mean
+
+
+def new_ok(c: Cand) -> bool:
+    """The stricter rules for added photos: no person as the subject (even unrecognisable), no
+    abstract close-ups of a material."""
+    cap = str(c.v.get("caption") or "")
+    return not PERSON_SUBJECT.search(cap) and not ABSTRACT.search(cap)
+
+
+def drop_near_duplicates(cands: list[Cand], album: list[Path]) -> list[Cand]:
+    """Keep one candidate per picture (none that looks like an album photo or a better-known
+    candidate), and no near-black frames."""
+    seen = [_image_stats(p)[0] for p in album]
+    out, dropped, dark = [], 0, 0
+    for c in sorted(cands, key=lambda c: (-c.pool.get("downloads", 0), c.pid)):
+        h, mean = _image_stats(WORK / "img" / f"{c.pid}.jpg")
+        if mean < DARK_MEAN:
+            dark += 1
+            continue
+        if any((h ^ x).bit_count() <= NEAR_DUPLICATE for x in seen):
+            dropped += 1
+            continue
+        seen.append(h)
+        out.append(c)
+    print(f"[photo] near-duplicates dropped: {dropped}; near-black dropped: {dark}")
+    by_pid = {c.pid: c for c in out}
+    return [c for c in cands if c.pid in by_pid]
+
+
+def build_append() -> list[dict]:
+    """Grow the album to --total photos; every photo already in photo.jsonl stays exactly as it is.
+
+    ``--keep N`` keeps only photos 1..N and draws everything after them again (a re-run of an
+    earlier --append, e.g. after adding to REJECTED); by default every photo in the file is kept."""
+    target_total = int(sys.argv[sys.argv.index("--total") + 1]) if "--total" in sys.argv else 1000
+    prev = read_jsonl(OUT / "photo.jsonl")
+    if [r["id"] for r in prev] != list(range(1, len(prev) + 1)):
+        sys.exit("photo.jsonl: ids must be 1..N in line order")
+    if "--keep" in sys.argv:
+        prev = prev[: int(sys.argv[sys.argv.index("--keep") + 1])]
+    n_prev = len(prev)
+    used = {r["source"]["id"] for r in prev}
+    img_dir, th_dir = OUT / "photos" / "img", OUT / "photos" / "thumb"
+    cands = [c for c in load_candidates() if c.pid not in used and c.pid not in REJECTED and new_ok(c)]
+    cands = drop_near_duplicates(cands, [img_dir / f"{r['id']}.jpg" for r in prev])
+    trips, biz, outs = extra_trip_scenes(), extra_business_scenes(), extra_outing_scenes()
+    for group in (trips, biz, outs):  # trips pick first, then business trips, then outings
+        assign(group, cands, used)
+    for name, group in (("trips", trips), ("business", biz), ("outings", outs)):
+        want, got = sum(sc.n for sc in group), sum(len(sc.filled) for sc in group)
+        print(f"[photo] append {name}: {len(group)} scenes, {got}/{want} photos")
+    rows = []  # (cand, datetime, country, city, place, trip, extra)
+    for sc in trips + biz + outs:
+        for i, c in enumerate(sc.filled):
+            rng = random.Random(f"{SEED}|time|{sc.trip}|{sc.city}|{sc.day}|{sc.place}|{c.pid}")
+            rows.append((c, slot_time(sc, c, i, rng), sc.country, sc.city, sc.place, sc.trip, sc.note))
+    kept_daily = [(r["fields"]["type"], f"{r['caption']} {' '.join(r['tags'])}", dt.datetime.fromisoformat(r["date"]),
+                   r["place"]["name"]) for r in prev if r["fields"]["trip"] == "日常"]
+    blocked = {d for d in daterange(life.START, life.END) if protected(d)}
+    for c, t, place, trip, extra in daily_append(cands, used, max(0, target_total - n_prev - len(rows)), kept_daily,
+                                                 blocked):
+        rows.append((c, t, "中国", "北京", place, trip, extra))
+        used.add(c.pid)
+    # unique timestamps: the album's photos keep theirs, a new one moves on by a minute
+    seen = {dt.datetime.fromisoformat(r["date"]).astimezone(dt.timezone.utc) for r in prev}
+    fixed = []
+    for r in sorted(rows, key=lambda r: (r[1].astimezone(dt.timezone.utc), r[0].pid)):
+        t = r[1]
+        while t.astimezone(dt.timezone.utc) in seen:
+            t += dt.timedelta(minutes=1)
+        seen.add(t.astimezone(dt.timezone.utc))
+        fixed.append((r[0], t, *r[2:]))
+    rows = sorted(fixed, key=lambda r: (r[1].astimezone(dt.timezone.utc), r[0].pid))
+    # images of the new ids only (files left over from an earlier --append run are removed first)
+    for folder in (img_dir, th_dir):
+        for p in folder.glob("*.jpg"):
+            if not p.name.startswith("._") and p.stem.isdigit() and int(p.stem) > n_prev:
+                p.unlink()
+    new = []
+    for i, (c, t, country, city, place, trip, extra) in enumerate(rows, n_prev + 1):
+        new.append(_new_record(i, c, t, country, city, place, trip, extra, _write_images(c, i, img_dir, th_dir)))
+    recs = prev + new
+    write_jsonl(OUT / "photo.jsonl", recs)
+    write_attribution(recs)
+    print(f"[photo] append: kept all {n_prev} photos, added {len(new)} (ids {n_prev + 1}–{len(recs)})",
+          dict(Counter(r["fields"]["trip"] for r in new)))
     return recs
 
 
@@ -987,7 +1805,7 @@ def write_attribution(recs: list[dict]) -> None:
 
 
 def main() -> None:
-    recs = build()
+    recs = build_append() if "--append" in sys.argv else build()
     by_trip = Counter(r["fields"]["trip"] for r in recs)
     by_city = Counter(r["fields"]["city"] for r in recs)
     size = sum(p.stat().st_size for p in (OUT / "photos").rglob("*.jpg"))

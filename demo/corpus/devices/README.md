@@ -6,9 +6,9 @@
 
 | 设备 | kind | 文件（`demo/data/devices/`） | 规模 |
 |---|---|---|---|
-| 手机 `phone` | `photo` | `photo.jsonl`、`photos/img/{id}.jpg`（长边 960，质量 80）、`photos/thumb/{id}.jpg`（长边 360）、`photos/ATTRIBUTION.md` | 397 张，图片 40.7 MB + 缩略图 6.7 MB |
-| 手表 `watch` | `sport` | `sport.jsonl` | 2,834 条：跑步 319、骑行 32、游泳 42、步行 80、羽毛球 43、力量训练 23、睡眠 1,055、日常 1,054、周报 151、月报 35 |
-| 车机 `car` | `car` | `car.jsonl` | 2,850 条：行程 2,183、充电 224、导航 212、保养 5、提醒 40、周报 151、月报 35 |
+| 手机 `phone` | `photo` | `photo.jsonl`、`photos/img/{id}.jpg`（长边 960，质量 80）、`photos/thumb/{id}.jpg`（长边 360）、`photos/ATTRIBUTION.md` | 1,010 张，图片 102.5 MB + 缩略图 17.3 MB |
+| 手表 `watch` | `sport` | `sport.jsonl` | 30,571 条：原有 2,834 条（跑步 319、骑行 32、游泳 42、步行 80、羽毛球 43、力量训练 23、睡眠 1,055、日常 1,054、周报 151、月报 35），加上每小时活动 18,663、站立提醒 4,267、心率测量 3,686、血氧 1,121 |
+| 车机 `car` | `car` | `car.jsonl` | 28,583 条：原有 2,850 条（行程 2,183、充电 224、导航 212、保养 5、提醒 40、周报 151、月报 35），加上车况 13,043、车锁 4,136、胎压监测 2,078、停车记录 2,068、驾驶评分 1,864、充电进度 1,162、车辆自检 857、哨兵模式 498、远程空调 27 |
 | — | — | `embeddings_{kind}.f32` / `.json`、`presets.json`（9 个预置问题）、`stats.json` | 向量、预置问题、统计 |
 
 所有记录：`id`（= 行号）、`kind`、`device`、`date`（带时区；境外照片与手表记录用当地时间和当地时区 +02:00 / +09:00）、
@@ -94,7 +94,7 @@ $VPY demo/corpus/devices/photo_build.py --total 440   # photo.jsonl、photos/…
 
 # 3. 向量、预置问题、统计、校验
 $PY -m demo.corpus.devices.embed                 # embeddings_{photo,sport,car}.f32/.json（demo.embed，文档侧，约 30 秒）
-$PY -m demo.corpus.devices.presets               # presets.json、stats.json
+$PY -m demo.corpus.devices.presets               # presets.json、stats.json（注意：会覆盖 presets.json 里手工调过的 sport_month、car_charging，见下文）
 $PY -m demo.corpus.devices.validate              # 模式、数量、图片尺寸、汇总复算、向量对齐、金标准事实、检索报告
 ```
 
@@ -116,11 +116,35 @@ $PY -m demo.corpus.devices.validate              # 模式、数量、图片尺�
   场景与地点、季节、昼夜一致（视觉模型判断的地区 / 可见文字语种 / 地标 / 季节 / 时段作为硬约束，数据集自带地点的照片只用于
   同一城市或同一国家的通用场景）。数据集以自然风光为主，所以北京日常照片以公园、花木、四季、餐食、家中和办公室为主。
 
+### 2026-12 扩充：照片 1,010 张，手表与车机约 ×10
+
+原有记录逐字节不变；新增的都是更细的设备记录，各用自己的类别标签，预置问题的过滤条件因此保持精确：
+
+- 手表：每小时活动（各项加起来正好等于当天的日常记录）、心率测量、血氧（每晚一条，与睡眠同一时段）、站立提醒。
+- 车机：车况快照、停车记录、车锁、胎压监测、车辆自检、驾驶评分、充电进度、哨兵模式、远程空调，全部由模拟的行程与充电推出（电量、里程、地点、锁车状态一致）。
+- 照片：ids 398–1010，按原流水线挑选、下载、标注；上海 2026 年 10 月出差与 2026-11-09…15 这一周没有新增照片，两个多端协同预置问题不受影响。
+
+```bash
+export HPIS_DEVICES_BUILD=~/.cache/hpis2-devices-build   # 不设 HPIS_DEVICES_OUT 即写 demo/data/devices
+$PY -m demo.corpus.devices.sport                 # 同时按内容把 presets.json 里的手表证据 id 对上新编号
+$PY -m demo.corpus.devices.car                   # 同上（车机）
+python3 -I demo/corpus/devices/photo_pool.py     # 候选池扩到 7,283 张（前 2,400 张与原来相同），写出 work/new_ids.txt
+$VPY demo/corpus/devices/photo_fetch.py --ids $HPIS_DEVICES_BUILD/work/new_ids.txt
+python3 -I demo/corpus/devices/photo_caption.py
+$VPY demo/corpus/devices/photo_build.py --append --keep 397 --total 1010
+$PY -m demo.corpus.devices.embed                 # 按文本缓存，只计算新增文本
+$PY -m demo.corpus.devices.photo_presets         # 只刷新照片预置问题与照片统计
+$PY -m demo.corpus.devices.validate
+```
+
+不要再跑 `presets.py` 重建全部预置问题：`sport_month`、`car_charging` 生成后手工调过，重建会悄悄改回去。
+
 ## 视觉模型与费用
 
 `qwen/qwen3.8-flash`（OpenRouter，$0.15/M 输入、$0.47/M 输出，640 px 图片，关闭推理），每张候选一次调用（约 $0.00017/张）。
 本次共标注 2,398 张候选，花费 **US$0.41**（`stats.json` 的 `llm` 字段从缓存累计）。没有用数据集自带的英文描述作兜底：
 调用失败就重试，仍失败的照片直接不用。
+2026-12 扩充到 1,010 张时又标注了 6,884 张候选，花费 **US$1.18**（`stats.json` 的 `llm_append`），无失败。
 
 ## 模块
 

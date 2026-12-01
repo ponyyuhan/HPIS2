@@ -7,6 +7,13 @@ Deterministic (seeded per day). Record types (``activity``): 跑步 骑行 游�
 records themselves (``aggregate``), so every number in a summary can be re-derived
 exactly; ``validate.py`` does that.
 
+Finer records a watch keeps besides those (``FINE_ACTIVITIES``): 每小时活动 (every waking
+hour; the hours of a day add up to that day's 日常 record), 心率测量 (on waking, automatic
+daytime readings, recovery after each workout), 血氧 (every night, a few manual readings)
+and 站立提醒. They have their own labels, so a filter on the labels above selects exactly
+what it did before, and the summaries ignore them. They come from their own random
+streams: adding them leaves every other record unchanged.
+
 ``plan()`` returns the workouts without writing anything; the car and photo
 generators use it to stay consistent (drives to 奥森, photos after a run).
 """
@@ -14,14 +21,15 @@ generators use it to stay consistent (drives to 奥森, photos after a run).
 from __future__ import annotations
 
 import datetime as dt
+import math
 import random
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
 from demo.corpus.devices import life
 from demo.corpus.devices.common import (
-    AS_OF, END, OUT, START, cn_date, cn_md, daterange, hm, hms, iso, month_end, pace, tz, week_start, weekday_cn,
-    write_jsonl,
+    AS_OF, END, OUT, START, cn_date, cn_md, daterange, hm, hms, iso, month_end, pace, read_jsonl, remap_presets, tz,
+    week_start, weekday_cn, write_jsonl,
 )
 
 D = dt.date.fromisoformat
@@ -166,6 +174,17 @@ class Day:
 
 def _rng(*parts) -> random.Random:
     return random.Random("|".join([SEED, *map(str, parts)]))
+
+
+def workout_steps(x: Workout) -> int:
+    """Steps a workout adds to the day's count (runs: cadence; walks: 1,320 per km; badminton: 45 a minute)."""
+    if x.activity == "跑步":
+        return int(x.cadence * x.secs / 60)
+    if x.activity == "步行":
+        return int(x.km * 1320)
+    if x.activity == "羽毛球":
+        return x.minutes * 45
+    return 0
 
 
 def _at(d: dt.date, hhmm: str, offset: int, jitter: int = 0, rng: random.Random | None = None) -> dt.datetime:
@@ -401,8 +420,7 @@ def plan():
             base = drng.randint(7600, 11800)
         elif outing:
             base = drng.randint(12000, 18500)
-        wsteps = sum(int(x.cadence * x.secs / 60) if x.activity == "跑步" else int(x.km * 1320) if x.activity == "步行"
-                     else x.minutes * 45 if x.activity == "羽毛球" else 0 for x in today)
+        wsteps = sum(workout_steps(x) for x in today)
         wkm = sum(x.km for x in today if x.activity in ("跑步", "步行"))
         steps = base + wsteps
         brisk = drng.randint(0, 12) + (12 if outing or (trip and trip.purpose != "出差") else 0)
@@ -729,6 +747,347 @@ def summaries(recs: list[dict]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- fine-grained records
+FINE_ACTIVITIES = ("每小时活动", "心率测量", "血氧", "站立提醒")
+# Share of the day's non-workout steps per local hour (before noise), by kind of day.
+_PROFILE = {
+    "workday": {6: .6, 7: 1.0, 8: 1.3, 9: .55, 10: .45, 11: .5, 12: 1.35, 13: .6, 14: .45, 15: .5, 16: .45, 17: .55,
+                18: 1.05, 19: .9, 20: .8, 21: .6, 22: .35, 23: .15},
+    "weekend": {6: .3, 7: .5, 8: .75, 9: 1.0, 10: 1.25, 11: 1.15, 12: .9, 13: .8, 14: 1.05, 15: 1.15, 16: 1.1, 17: 1.0,
+                18: .9, 19: .8, 20: .7, 21: .5, 22: .3, 23: .15},
+    "outing": {6: .3, 7: .6, 8: .9, 9: 1.3, 10: 1.7, 11: 1.6, 12: 1.1, 13: 1.3, 14: 1.6, 15: 1.5, 16: 1.2, 17: .9,
+               18: .8, 19: .7, 20: .6, 21: .45, 22: .3, 23: .15},
+    "business": {6: .5, 7: .8, 8: 1.1, 9: 1.1, 10: .7, 11: .75, 12: 1.25, 13: .8, 14: .75, 15: .8, 16: .75, 17: .9,
+                 18: 1.1, 19: 1.0, 20: .85, 21: .6, 22: .35, 23: .15},
+    "tour": {6: .4, 7: .6, 8: 1.0, 9: 1.4, 10: 1.6, 11: 1.5, 12: 1.1, 13: 1.3, 14: 1.6, 15: 1.5, 16: 1.3, 17: 1.0,
+             18: .9, 19: 1.0, 20: .8, 21: .5, 22: .3, 23: .15},
+}
+STAND_HOURS = (9, 10, 11, 14, 15, 16, 17)  # reminder periods 09:00–12:00 and 14:00–18:00, at :50 of the hour
+
+
+def alloc(total: int, weights: list[float]) -> list[int]:
+    """Non-negative integers that add up to ``total``, in proportion to ``weights`` (largest remainder)."""
+    n = len(weights)
+    if not n:
+        return []
+    s = sum(weights)
+    if s <= 0:
+        weights, s = [1.0] * n, float(n)
+    raw = [total * w / s for w in weights]
+    out = [math.floor(v) for v in raw]
+    for i in sorted(range(n), key=lambda i: (-(raw[i] - out[i]), i))[: total - sum(out)]:
+        out[i] += 1
+    return out
+
+
+def _local(t: dt.datetime) -> str:
+    return "" if t.utcoffset() == dt.timedelta(hours=8) else "（当地时间）"
+
+
+def _day_label(t: dt.datetime) -> str:
+    return f"{cn_date(t.date())}（{weekday_cn(t.date())}）"
+
+
+def _fine_rec(t: dt.datetime, activity: str, title: str, text: str, metrics: dict, detail: dict) -> dict:
+    return {"kind": "sport", "device": "watch", "date": iso(t), "title": title, "text": text,
+            "fields": {"year": str(t.year), "month": f"{t.year}-{t.month:02d}", "activity": activity},
+            "activity": activity, "metrics": metrics, "detail": detail}
+
+
+def _profile(d: dt.date) -> str:
+    trip = life.trip_on(d)
+    if trip:
+        return "business" if trip.purpose == "出差" else "tour"
+    if life.outing_on(d):
+        return "outing"
+    return "workday" if life.is_workday(d) else "weekend"
+
+
+def _spo2_night(s: Sleep) -> dict:
+    """Blood oxygen and breathing rate during one night's sleep (same window as the 睡眠 record)."""
+    w = s.wake
+    rng = _rng("spo2", w.date())
+    night = w.date() - dt.timedelta(days=1)
+    if s.note.startswith("航班上"):
+        avg, low, below = rng.randint(93, 94), rng.randint(87, 89), rng.randint(8, 25)
+        note = "（航班上，机舱气压较低）"
+    else:
+        avg = rng.choice([95, 96, 96, 97, 97, 97, 98])
+        low = avg - rng.randint(2, 5)
+        below = 0 if low >= 90 else rng.randint(1, 6)
+        note = ""
+    span = int((w - s.bed).total_seconds() // 60)
+    low_at = s.bed + dt.timedelta(minutes=rng.randint(min(60, span // 4), max(span // 4 + 1, span - 40)))
+    resp = rng.randint(13, 16)
+    local = "当地时间 " if _local(w) else ""
+    text = (f"{cn_date(night)}夜间睡眠血氧（{local}{s.bed:%H:%M} 入睡—{cn_md(w.date())} {w:%H:%M} 醒来）："
+            f"平均 {avg}%，最低 {low}%（{low_at:%H:%M}），低于 90% 的时长 {below} 分钟，夜间呼吸率 {resp} 次/分{note}。")
+    return _fine_rec(w + dt.timedelta(minutes=1), "血氧", f"血氧 · {cn_md(night)}夜间 · 平均 {avg}%", text,
+                     {"spo2_avg": avg, "spo2_min": low, "below90_min": below, "resp_rate": resp},
+                     {"type": "睡眠", "night": night.isoformat(), "bedtime": f"{s.bed:%H:%M}", "wake": f"{w:%H:%M}",
+                      "lowest_at": f"{low_at:%H:%M}"})
+
+
+def _fine_day(d: dt.date, day: Day | None, todays: list[Workout], sleep: Sleep, nxt: Sleep | None,
+              rhr7: float | None) -> list[dict]:
+    """Hourly activity, heart-rate readings, manual blood-oxygen readings and stand reminders of one day.
+
+    The waking hours run from this morning's wake-up to the next night's bedtime (or midnight); the hours
+    add up to the day's 日常 record. On 11-20 (no daily record yet) they run until 18:00."""
+    rng = _rng("fine", d)
+    z = tz(day.tz if day else life.where(d)[2])
+    day0 = dt.datetime(d.year, d.month, d.day, tzinfo=z)
+    wake = sleep.wake.astimezone(z)
+    bed = nxt.bed.astimezone(z) if nxt else None
+    end = min(bed, day0 + dt.timedelta(days=1)) if bed else min(day0 + dt.timedelta(days=1), AS_OF)
+    if todays:  # never needed with the current plan; keeps every workout inside the waking hours
+        wake = min(wake, min(x.start for x in todays))
+        end = max(end, max(x.end for x in todays))
+    slots = []  # [hour, hour start, hour end, awake from, awake until]
+    for h in range(24):
+        hs = day0 + dt.timedelta(hours=h)
+        he = hs + dt.timedelta(hours=1)
+        if he > AS_OF:
+            break
+        a, b = max(hs, wake), min(he, end)
+        if b > a:
+            slots.append((h, hs, he, a, b))
+    if not slots:
+        return []
+    n = len(slots)
+    aw = [(b - a).total_seconds() for _, _, _, a, b in slots]
+    wsteps = sum(workout_steps(x) for x in todays)
+    wkm = sum(x.km for x in todays if x.activity in ("跑步", "步行"))
+    if day:
+        steps, kcal, ex, stand, floors, km, rhr = (day.steps, day.active_kcal, day.exercise_min, day.stand_h,
+                                                   day.floors, day.km, day.rhr)
+        base = steps - wsteps
+    else:  # 11-20 until 18:00
+        base = rng.randint(3800, 5200)
+        steps = base + wsteps
+        kcal = sum(x.kcal for x in todays) + int(base * 0.034) + rng.randint(30, 70)
+        ex = sum(x.minutes for x in todays) + rng.randint(0, 8)
+        stand = min(n - 2, rng.randint(7, 9))
+        floors = rng.randint(3, 9) + sum(x.elev for x in todays) // 3
+        km = rnd(wkm + base * 0.00072, 1)
+        rhr = int(round(curve(RHR, d)))
+    if stand > n:
+        raise ValueError(f"{d}: {stand} stand hours but only {n} waking hours")
+    prof = dict(_PROFILE[_profile(d)])
+    trip = life.trip_on(d)
+    if trip and trip.airport and d in (trip.start, trip.end):  # to the gate / from the arrivals hall on foot
+        hh, mm = life.hhmm(trip.out_dep if d == trip.start else trip.back_arr)
+        t = dt.datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz(8)).astimezone(z)
+        for k in ((-2, -1, 0) if d == trip.start else (0, 1)):
+            h = (t + dt.timedelta(hours=k)).hour
+            prof[h] = max(prof.get(h, .1), 1.3)
+    ov = [[max(0.0, (min(b, x.end) - max(a, x.start)).total_seconds()) for _, _, _, a, b in slots] for x in todays]
+    # The hours without a minute of standing come first (desk, meetings, sofa before bed): they get only
+    # a trickle of steps; the day's other steps go to the hours he was up and about.
+    # Getting up and going to bed mean standing, unless the hour holds only a few waking minutes.
+    edge = {j for j in (0, n - 1) if aw[j] >= 600}
+    free = [j for j in range(n) if j not in edge and not any(ov[k][j] for k in range(len(todays)))]
+    sit_w = {j: 1.0 / prof.get(slots[j][0], .1) ** 3 for j in free}
+    keyed = sorted(free, key=lambda j: -(rng.random() ** (1 / sit_w[j])))  # weighted draw without replacement
+    sitting = set(keyed[: n - stand])
+    if len(sitting) < n - stand:  # not with the current plan: too few hours left
+        rest = sorted(set(range(n)) - sitting, key=lambda j: (sum(ov[k][j] for k in range(len(todays))), -j))
+        sitting |= set(rest[: n - stand - len(sitting)])
+    stood = [j not in sitting for j in range(n)]
+    base_h = alloc(base, [(0.012 if j in sitting else prof.get(h, .1)) * (aw[j] / 3600) * rng.uniform(.55, 1.6)
+                          for j, (h, *_rest) in enumerate(slots)])
+    steps_h = list(base_h)
+    kcal_h = [0] * n
+    ex_h = [0] * n
+    wk_min = [[0] * n for _ in todays]
+    for k, x in enumerate(todays):
+        for j, v in enumerate(alloc(workout_steps(x), ov[k])):
+            steps_h[j] += v
+        for j, v in enumerate(alloc(x.kcal, ov[k])):
+            kcal_h[j] += v
+        wk_min[k] = alloc(x.minutes, ov[k])
+        for j, v in enumerate(wk_min[k]):
+            ex_h[j] += v
+    for j, v in enumerate(alloc(kcal - sum(x.kcal for x in todays),
+                                [base_h[j] * 0.034 + aw[j] / 3600 for j in range(n)])):
+        kcal_h[j] += v
+    brisk = ex - sum(x.minutes for x in todays)
+    for j, v in enumerate(alloc(brisk, [base_h[j] ** 1.5 for j in range(n)])):
+        ex_h[j] += v
+    for j in range(n):  # an hour holds at most its waking minutes
+        cap = int(aw[j] // 60)
+        while ex_h[j] > cap:
+            k = max((i for i in range(n) if ex_h[i] < int(aw[i] // 60)), key=lambda i: (base_h[i], -i))
+            ex_h[j] -= 1
+            ex_h[k] += 1
+    km_w = [base_h[j] * 0.00072 + sum(x.km * ov[k][j] / x.secs for k, x in enumerate(todays)
+                                       if x.activity in ("跑步", "步行")) for j in range(n)]
+    km_h = alloc(int(round(km * 100)), km_w)  # units of 10 m
+    floors_h = alloc(floors, [base_h[j] / 2000 + (0.05 if stood[j] else 0.0) + sum(
+        x.elev / 3 * ov[k][j] / x.secs for k, x in enumerate(todays)) for j in range(n)])
+    # heart rate per hour
+    fz = curve(FITNESS, d)
+    hr = []
+    for j in range(n):
+        sec_w = sum(ov[k][j] for k in range(len(todays)))
+        frac = min(1.0, sec_w / aw[j])
+        sed = rhr + 7 + min(20.0, base_h[j] / max(aw[j] / 60, 1) * 0.5) + rng.uniform(-2, 3)
+        wavg = sum(ov[k][j] * x.avg_hr for k, x in enumerate(todays)) / sec_w if sec_w else 0.0
+        avg = (1 - frac) * sed + frac * wavg
+        # an hour's lowest reading comes from its quiet part; only an hour filled by a workout stays high
+        mn = rhr + rng.randint(1, 5) + (int(max(0.0, frac - 0.6) / 0.4 * (wavg - rhr) * 0.55) if sec_w else 0)
+        mx = min(132, int(sed) + rng.randint(10, 28))
+        for k, x in enumerate(todays):
+            if ov[k][j] > 0:
+                full = ov[k][j] >= min(900, 0.4 * x.secs)
+                mx = max(mx, x.max_hr if full else min(x.max_hr, x.avg_hr + rng.randint(2, 8)))
+        avg = max(mn + 2, min(mx - 2, int(round(avg))))
+        hr.append([avg, mn, mx])
+
+    def slot_of(t: dt.datetime) -> int | None:
+        for j, (_, _, _, a, b) in enumerate(slots):
+            if a <= t < b:
+                return j
+        return None
+
+    def busy(t: dt.datetime) -> bool:
+        return any(x.start <= t < x.end + dt.timedelta(minutes=5) for x in todays)
+
+    out = []
+    readings = []  # (time, hour slot, kind, value): written once the hours' ranges are final
+    # on waking: resting heart rate and heart-rate variability in bed
+    t = (wake + dt.timedelta(minutes=rng.randint(3, 12))).replace(second=0)
+    j = slot_of(t)
+    if j is not None and t <= AS_OF:
+        v = rhr + rng.randint(0, 2)
+        hr[j][1] = min(hr[j][1], v)
+        hrv = int(round(30 + 30 * fz + rng.uniform(-6, 6)))
+        trend = f"，近 7 天静息心率均值 {rhr7:.0f} 次/分" if rhr7 else ""
+        out.append(_fine_rec(t, "心率测量", f"心率测量 · {cn_md(d)} {t:%H:%M} · 晨起 {v} 次/分",
+                             f"{_day_label(t)}{t:%H:%M}{_local(t)} 晨起心率测量（醒后静卧）：心率 {v} 次/分，"
+                             f"心率变异性（HRV）{hrv} 毫秒{trend}。",
+                             {"hr": v, "hrv_ms": hrv}, {"type": "晨起"}))
+    # automatic daytime readings while sitting or walking about
+    quiet = [j for j in range(n) if aw[j] >= 3000 and 9 <= slots[j][0] <= 21
+             and not any(ov[k][j] for k in range(len(todays)))]
+    for j in sorted(rng.sample(quiet, min(len(quiet), rng.choice([1, 2, 2, 3])))):
+        h, hs, he, a, b = slots[j]
+        t = max(a, hs + dt.timedelta(minutes=rng.randint(5, 55))).replace(second=0)
+        if a <= t < b and not busy(t):
+            readings.append((t, j, "hr", rng.uniform(-5, 6)))
+    # recovery after each workout
+    for x in todays:
+        t = (x.end + dt.timedelta(minutes=2)).replace(second=0)
+        j0, j1, j2 = slot_of(x.end - dt.timedelta(seconds=1)), slot_of(x.end + dt.timedelta(minutes=1)), slot_of(t)
+        if None in (j0, j1, j2) or t > AS_OF:
+            continue
+        e0 = min(x.max_hr, x.avg_hr + rng.randint(4, 12))
+        d1 = int(round(13 + 16 * fz + rng.uniform(-3, 4)))
+        d2 = d1 + rng.randint(9, 16)
+        e1, e2 = e0 - d1, max(rhr + 12, e0 - d2)
+        hr[j0][2] = max(hr[j0][2], e0)
+        hr[j1][2] = max(hr[j1][2], e1)
+        hr[j2][1] = min(hr[j2][1], e2)
+        hr[j2][2] = max(hr[j2][2], e2)
+        out.append(_fine_rec(
+            t, "心率测量", f"心率测量 · {cn_md(d)} {t:%H:%M} · {x.activity}后心率恢复",
+            f"{_day_label(t)}{t:%H:%M}{_local(t)} {x.activity}后心率恢复（{x.start:%H:%M} 开始，{x.minutes} 分钟，"
+            f"平均心率 {x.avg_hr}、最高 {x.max_hr} 次/分）：结束时 {e0} 次/分，1 分钟后 {e1} 次/分，"
+            f"2 分钟后 {e2} 次/分，2 分钟下降 {e0 - e2} 次/分。",
+            {"hr_end": e0, "hr_1min": e1, "hr_2min": e2, "recovery_2min": e0 - e2},
+            {"type": "运动后恢复", "workout": x.activity, "workout_start": iso(x.start)}))
+    # a manual blood-oxygen reading now and then
+    if quiet and rng.random() < 0.07:
+        j = rng.choice(quiet)
+        h, hs, he, a, b = slots[j]
+        t = max(a, hs + dt.timedelta(minutes=rng.randint(5, 55))).replace(second=0)
+        if a <= t < b and not busy(t):
+            readings.append((t, j, "spo2", rng.choice([96, 97, 97, 98, 98, 99])))
+    for t, j, what, val in sorted(readings, key=lambda x: x[0]):
+        avg, mn, mx = hr[j]
+        if what == "hr":
+            v = max(mn, min(mx, int(round(avg + val))))
+            state = "静坐" if base_h[j] < 400 else "日常活动中"
+            out.append(_fine_rec(t, "心率测量", f"心率测量 · {cn_md(d)} {t:%H:%M} · {v} 次/分",
+                                 f"{_day_label(t)}{t:%H:%M}{_local(t)} 自动测量心率：{v} 次/分（{state}），"
+                                 f"{slots[j][0]:02d} 点这一小时心率 {mn}—{mx} 次/分。",
+                                 {"hr": v}, {"type": "自动", "state": state}))
+        else:
+            v = max(mn, min(mx, int(round(avg + rng.uniform(-3, 3)))))
+            out.append(_fine_rec(t, "血氧", f"血氧 · {cn_md(d)} {t:%H:%M} · {val}%",
+                                 f"{_day_label(t)}{t:%H:%M}{_local(t)} 手动测量血氧：{val}%，"
+                                 f"测量时心率 {v} 次/分（静坐，测量 30 秒）。",
+                                 {"spo2": val, "hr": v}, {"type": "手动"}))
+    # stand reminders at :50 in hours still without a minute of standing
+    for j, (h, hs, he, a, b) in enumerate(slots):
+        t = hs + dt.timedelta(minutes=50)
+        if h not in STAND_HOURS or not (a <= t < b) or t > AS_OF or busy(t) \
+                or sum(ov[k][j] for k in range(len(todays))) >= 1200:
+            continue
+        if not stood[j]:
+            done = None
+        elif base_h[j] < 600 and rng.random() < 0.3:  # a quiet hour: he stood up when reminded
+            last = min(he, b) - dt.timedelta(minutes=1)
+            if last <= t:
+                continue
+            done = t + dt.timedelta(minutes=rng.randint(1, max(1, min(6, int((last - t).total_seconds() // 60)))))
+        else:
+            continue
+        sat = int((t - max(a, hs)).total_seconds() // 60)
+        before = sum(stood[:j])
+        text = f"{_day_label(t)}{t:%H:%M}{_local(t)} 站立提醒：{max(a, hs):%H:%M} 起已连续久坐 {sat} 分钟，"
+        if done:
+            text += (f"{done:%H:%M} 起身活动 {rng.randint(1, 3)} 分钟，完成本小时站立；"
+                     f"今日站立 {before + 1} 小时（目标 12 小时）。")
+        else:
+            text += f"本小时步数 {steps_h[j]} 步、未完成站立；今日站立 {before} 小时（目标 12 小时）。"
+        out.append(_fine_rec(t, "站立提醒", f"站立提醒 · {cn_md(d)} {t:%H:%M}" + (" · 已完成" if done else " · 未完成"),
+                             text, {"completed": 1 if done else 0, "sat_min": sat,
+                                    "stood_hours_today": before + (1 if done else 0)},
+                             {"hour": f"{h:02d}:00"}))
+    # the hours themselves
+    for j, (h, hs, he, a, b) in enumerate(slots):
+        avg, mn, mx = hr[j]
+        avg = max(mn + 1, min(mx - 1, avg))
+        note = []
+        if a > hs:
+            note.append(f"{a:%H:%M} 醒来")
+        if bed is not None and b == bed:
+            note.append(f"{b:%H:%M} 入睡")
+        wk = [f"{x.activity} {wk_min[k][j]} 分钟" for k, x in enumerate(todays) if wk_min[k][j]]
+        dist = km_h[j] / 100
+        text = (f"{_day_label(a)}{h:02d}:00—{h + 1:02d}:00{_local(a)} 每小时活动" + (f"（{'，'.join(note)}）" if note else "")
+                + f"：步数 {steps_h[j]:,} 步，距离 {dist:.2f} 公里，活动热量 {kcal_h[j]} 千卡，"
+                + f"锻炼 {ex_h[j]} 分钟" + (f"（{'、'.join(wk)}）" if wk else "")
+                + f"，爬楼 {floors_h[j]} 层，平均心率 {avg} 次/分（最低 {mn}，最高 {mx}），"
+                + ("本小时已站立。" if stood[j] else "本小时未站立。"))
+        out.append(_fine_rec(
+            a, "每小时活动", f"每小时活动 · {cn_date(d)} {h:02d}:00—{h + 1:02d}:00 · {steps_h[j]:,} 步", text,
+            {"steps": steps_h[j], "distance_km": dist, "active_kcal": kcal_h[j], "exercise_min": ex_h[j],
+             "floors": floors_h[j], "avg_hr": avg, "min_hr": mn, "max_hr": mx, "stood": 1 if stood[j] else 0,
+             "awake_min": int(aw[j] // 60)},
+            {"day": d.isoformat(), "hour": f"{h:02d}:00"}))
+    return out
+
+
+def fine_records(workouts: list[Workout], sleeps: list[Sleep], days: list[Day]) -> list[dict]:
+    """The FINE_ACTIVITIES records for the whole period (deterministic, own random streams)."""
+    by_day: dict[dt.date, list[Workout]] = {}
+    for x in workouts:
+        by_day.setdefault(x.start.date(), []).append(x)
+    day_of = {dd.date: dd for dd in days}
+    dates = list(daterange(START, END))
+    assert len(sleeps) == len(dates), "one sleep per day"
+    out = []
+    for i, d in enumerate(dates):
+        out.append(_spo2_night(sleeps[i]))
+        nxt = sleeps[i + 1] if i + 1 < len(sleeps) else None
+        prev = [day_of[d - dt.timedelta(days=k)].rhr for k in range(1, 8) if d - dt.timedelta(days=k) in day_of]
+        rhr7 = sum(prev) / len(prev) if prev else None
+        out += _fine_day(d, day_of.get(d), sorted(by_day.get(d, []), key=lambda x: x.start), sleeps[i], nxt, rhr7)
+    return [r for r in out if instant(r) <= AS_OF]
+
+
 # ---------------------------------------------------------------- build
 def instant(rec: dict) -> dt.datetime:
     return dt.datetime.fromisoformat(rec["date"])
@@ -744,6 +1103,9 @@ def build() -> list[dict]:
     recs += [_daily_record(dd, by_day.get(dd.date, [])) for dd in days]
     recs = [r for r in recs if instant(r) <= AS_OF]
     recs += summaries(recs)
+    # After the records above (stable sort): at equal times they keep their order, so their own
+    # order is exactly what it was without the finer records.
+    recs += fine_records(workouts, sleeps, days)
     order = {"周报": 1, "月报": 2}
     recs.sort(key=lambda r: (instant(r), order.get(r["activity"], 0)))
     return [{"id": i, **r} for i, r in enumerate(recs, 1)]
@@ -752,9 +1114,12 @@ def build() -> list[dict]:
 def main() -> None:
     from collections import Counter
 
+    path = OUT / "sport.jsonl"
+    old = read_jsonl(path) if path.exists() else []
     recs = build()
-    write_jsonl(OUT / "sport.jsonl", recs)
-    print(f"[sport] {len(recs)} records -> {OUT / 'sport.jsonl'}", dict(Counter(r["activity"] for r in recs)))
+    write_jsonl(path, recs)
+    print(f"[sport] {len(recs)} records -> {path}", dict(Counter(r["activity"] for r in recs)))
+    remap_presets("sport", old, recs)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ Everything is fictional.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import random
 from dataclasses import dataclass, field
 
@@ -422,6 +423,32 @@ for _o in OUTINGS:
 
 def outing_on(d: dt.date) -> Outing | None:
     return OUTING_BY_DAY.get(d)
+
+
+# ---------------------------------------------------------------- weather (air temperature, °C)
+# Beijing monthly means; 秦皇岛 (by the sea) is milder in summer, 天津 a little warmer. Each day gets its own
+# seeded anomaly; the daily cycle peaks at 15:00.
+_MONTH_MEAN = {1: -3.1, 2: 0.3, 3: 6.7, 4: 14.8, 5: 20.8, 6: 25.0, 7: 26.9, 8: 25.6, 9: 20.6, 10: 13.2, 11: 4.6,
+               12: -1.4}
+_CITY_OFFSET = {"秦皇岛": -1.2, "天津": 0.4}
+
+
+def daily_mean_temp(d: dt.date, city: str = "北京") -> float:
+    """Mean air temperature of day d (monthly means interpolated at mid-month, plus the day's anomaly)."""
+    mid = dt.date(d.year, d.month, 15)
+    other = (mid.replace(day=1) - dt.timedelta(days=1)).replace(day=15) if d < mid else \
+        (mid.replace(day=28) + dt.timedelta(days=4)).replace(day=15)
+    w = abs((d - mid).days) / abs((other - mid).days)
+    base = _MONTH_MEAN[mid.month] * (1 - w) + _MONTH_MEAN[other.month] * w
+    anomaly = random.Random(f"weather|{d.isoformat()}").gauss(0, 2.4)
+    return base + anomaly + _CITY_OFFSET.get(city, 0.0)
+
+
+def temperature(t: dt.datetime, city: str = "北京") -> float:
+    """Air temperature at local time t."""
+    amp = {12: 5.0, 1: 5.0, 2: 5.5, 6: 4.8, 7: 4.2, 8: 4.4}.get(t.month, 6.0) * (0.75 if city == "秦皇岛" else 1.0)
+    hour = t.hour + t.minute / 60
+    return daily_mean_temp(t.date(), city) + amp * math.cos(2 * math.pi * (hour - 15) / 24)
 
 
 def in_beijing(d: dt.date) -> bool:

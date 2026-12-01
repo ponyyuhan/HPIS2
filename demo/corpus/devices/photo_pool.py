@@ -12,6 +12,10 @@ candidates; none of its text is copied into the repository.
 Candidates: photos located in the target countries plus location-less photos of
 generic scenes (food, cafés, parks, skylines, beaches, seasons …) without people.
 The vision model later decides what each photo shows and whether it fits.
+
+Also writes ``work/new_ids.txt``: the candidates that are not yet in the album
+($HPIS_DEVICES_OUT/photo.jsonl), for ``photo_fetch.py --ids`` when the album grows
+(``photo_build.py --append``), so photos already in it are not fetched or captioned again.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from demo.corpus.devices.common import DOWNLOADS, WORK  # noqa: E402
+from demo.corpus.devices.common import DOWNLOADS, OUT, WORK  # noqa: E402
 
 csv.field_size_limit(10**8)
 
@@ -86,11 +90,14 @@ CATS = {
     "museum": r"\b(museum|exhibit|gallery|aquarium)\b",
     "home": r"\b(living room|kitchen|window|bookshelf|books|book|plant|plants|houseplant|toy|toys|lego|kite)\b",
 }
-# location-less candidates per category, best-downloaded first
-QUOTA = {"food": 340, "coffee": 60, "night": 170, "city": 150, "street": 150, "beach": 100, "park": 190, "mountain": 25,
-         "sakura": 160, "flower": 130, "autumn": 120, "snow": 100, "sunset": 90, "plane": 60, "train": 40, "hotel": 35,
-         "work": 90, "running": 40, "temple": 30, "river": 80, "bike": 20, "pool": 20, "newyear": 30, "museum": 15,
-         "home": 130}
+# location-less candidates per category, best-downloaded first. Sized for an album of 1,000+ photos;
+# food, cafés, sakura, autumn, snow, sunsets, rivers and the small categories take everything the
+# dataset has (their quota is above the supply), the large ones (flowers, parks, home, night, streets,
+# beaches) stop at the quota. Raising a quota only adds candidates, so earlier picks stay in the pool.
+QUOTA = {"food": 400, "coffee": 60, "night": 750, "city": 300, "street": 700, "beach": 400, "park": 1100, "mountain": 250,
+         "sakura": 200, "flower": 1500, "autumn": 150, "snow": 220, "sunset": 200, "plane": 60, "train": 40, "hotel": 50,
+         "work": 90, "running": 50, "temple": 30, "river": 140, "bike": 20, "pool": 20, "newyear": 30, "museum": 15,
+         "home": 1100}
 EXCLUDE = re.compile(r"\b(new york|nyc|paris|london|eiffel|statue of liberty|golden gate|san francisco|chicago|"
                      r"toronto|vancouver|sydney|dubai|venice|rome|barcelona|amsterdam|prague|lisbon|istanbul|"
                      r"hong kong|singapore|bangkok|taipei|india|mexico|cuba|morocco|egypt|bali|thailand|vietnam|"
@@ -178,9 +185,17 @@ def main() -> None:
     with open(path, "w", encoding="utf-8") as fh:
         for rec in out.values():
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    album = OUT / "photo.jsonl"
+    have = set()
+    if album.exists():
+        with open(album, encoding="utf-8") as fh:
+            have = {json.loads(line)["source"]["id"] for line in fh if line.strip()}
+    new_ids = [pid for pid in out if pid not in have]
+    (WORK / "new_ids.txt").write_text("\n".join(new_ids) + "\n", "utf-8")
     by_why = collections.Counter(r["why"].split(":")[0] for r in out.values())
     by_city = collections.Counter(r["city"] or r["country"] for r in out.values() if r["why"] == "located")
     print(f"[pool] {len(out)} candidates -> {path}", dict(by_why))
+    print(f"[pool] {len(new_ids)} not in the album yet ({len(have)} album photos) -> {WORK / 'new_ids.txt'}")
     print("[pool] located:", dict(by_city))
     print("[pool] generic:", dict(per_cat))
 

@@ -1,6 +1,6 @@
 """Stage 3 (photos): Chinese captions and scene labels from a vision model (OpenRouter).
 
-    python3 -I demo/corpus/devices/photo_caption.py [--limit N] [--model qwen/qwen3.8-flash]
+    python3 -I demo/corpus/devices/photo_caption.py [--limit N] [--model qwen/qwen3.8-flash] [--ids FILE]
 
 Reads ``$BUILD/work/cap/{photo_id}.jpg`` (640 px copies made by photo_fetch.py) and
 writes one cached JSON response per photo under ``$BUILD/cache/llm/<model>/``.
@@ -148,6 +148,9 @@ def main() -> None:
     model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else MODEL
     limit = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else None
     pids = [r["id"] for r in read_jsonl(WORK / "pool.jsonl") if (WORK / "cap" / f"{r['id']}.jpg").exists()]
+    if "--ids" in sys.argv:  # only these candidates (one id per line), e.g. a batch fetched later
+        want = set(Path(sys.argv[sys.argv.index("--ids") + 1]).read_text().split())
+        pids = [p for p in pids if p in want]
     if limit:
         pids = pids[:limit]
     t0 = time.time()

@@ -8,20 +8,33 @@ commutes 望京 ⇄ 中关村软件园, school runs, drives to the park for the 
 on the watch, weekend outings, airport parking for every flight in the mailbox
 and on the new trips, home wallbox charging, public / highway fast charging.
 Weekly and monthly reports are computed from the records (``aggregate``).
+
+The telematics a connected car logs besides those (``FINE_EVENTS``) are derived from the
+simulated trips and charging sessions afterwards (``fine_records``), so they agree with
+them by construction: 车况 (status every two hours, hourly while in use, every six hours
+once parked for a day: place, charge, range, odometer, locks, temperatures), 停车记录 (each stop of ten minutes
+or more), 车锁, 车辆自检 (first start of a day), 胎压监测 (after each drive), 远程空调
+(winter mornings while plugged in), 哨兵模式 (public car parks, after OTA V4.8),
+充电进度 and 驾驶评分. They have their own labels and random streams: every filter on the
+labels above selects what it did before, and the other records do not change.
 """
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
+import math
 import random
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from demo.corpus.devices import life, sport
 from demo.corpus.devices.common import (
-    AS_OF, END, OUT, START, cn_date, cn_md, daterange, hm, iso, month_end, tz, week_start, weekday_cn, write_jsonl,
+    AS_OF, END, OUT, START, cn_date, cn_md, daterange, hm, iso, month_end, read_jsonl, remap_presets, tz, week_start,
+    weekday_cn, write_jsonl,
 )
-from demo.corpus.devices.sport import rnd
+from demo.corpus.devices.sport import curve, rnd
 
 D = dt.date.fromisoformat
 SEED = "linzhou-car-v1"
@@ -627,18 +640,418 @@ def summaries(recs: list[dict]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- fine-grained telematics
+# Most of the high-volume telemetry (车锁, 哨兵模式, 充电进度, 驾驶评分, 车辆自检) states the time but not the
+# date in its title and text: the record's date travels with it to the model and the page, and without the
+# date in the text a vague question about a period ("帮我回顾一下上周") ranks fewer of them above the trips.
+# 车况 keeps its date: measured on such questions, the dated snapshots rank lower than undated ones.
+BASE_EVENTS = ("行程", "充电", "导航", "保养", "提醒")
+FINE_EVENTS = ("车况", "停车记录", "车锁", "车辆自检", "胎压监测", "远程空调", "哨兵模式", "充电进度", "驾驶评分")
+HOME = place_name("home")
+OFFICE = place_name("office")
+INDOOR = {HOME: "地下车库", OFFICE: "地下车库", "望京购物中心": "地下车库", "三里屯": "地下车库",
+          "亮马河 蓝色港湾": "地下车库", place_name("pkx"): "", place_name("pek"): ""}  # name suffix ("" = 停车楼)
+NO_SENTRY = {HOME, OFFICE, place_name("4s"), place_name("school")}
+SENTRY_FROM = dt.datetime(2024, 6, 18, 2, 30, tzinfo=CN8)  # OTA V4.8 新增哨兵模式
+SOH = [("2024-01-01", 98.0), ("2025-03-22", 96.0), ("2026-03-28", 94.0), ("2026-11-20", 93.0)]  # 4S checks: 96 %, 94 %
+FIRST_VERSION = "V4.4"  # before the first OTA in the period (V4.6)
+WHEELS = ("左前", "右前", "左后", "右后")
+WHEEL_OFFSET = (0.0, -0.02, 0.03, 0.02)
+SHORT_STOP = 10  # minutes: a shorter stop (school drop-off) keeps the car on and unlocked
+SNAPSHOT_H = 2  # 车况 every two hours, hourly while awake (driving or just parked), every six once parked a day
+FEE_RE = re.compile(r"机场停车 (\d+) 天，停车费 ¥(\d+)")
+LOW_RE = re.compile(r"([左右][前后])轮胎压 ([\d.]+) bar")
+
+
+def _T(rec: dict) -> dt.datetime:
+    return dt.datetime.fromisoformat(rec["date"])
+
+
+def _when(t: dt.datetime) -> str:
+    return f"{cn_date(t.date())}（{weekday_cn(t.date())}）{t:%H:%M}"
+
+
+def _md_hm(t: dt.datetime) -> str:
+    return f"{cn_md(t.date())} {t:%H:%M}"
+
+
+def _span(minutes: float) -> str:
+    days, m = divmod(int(round(minutes)), 1440)
+    return f"{days}天{hm(m)}" if days and m else (f"{days}天" if days else hm(m))
+
+
+def version_at(t: dt.datetime) -> str:
+    v = FIRST_VERSION
+    for d, ver in sorted(OTA.items()):
+        if dt.datetime(d.year, d.month, d.day, 2, 30, tzinfo=CN8) <= t:
+            v = ver
+    return v
+
+
+def ambient(loc: str, city: str, t: dt.datetime) -> float:
+    """Air temperature around the parked car: underground car parks stay mild, 停车楼 a little above outside."""
+    if loc in INDOOR and INDOOR[loc]:
+        return 12 + 0.5 * (life.daily_mean_temp(t.date(), city) - 12)
+    return life.temperature(t, city) + (2.0 if loc in INDOOR else 0.0)
+
+
+def _fine(t: dt.datetime, event: str, title: str, text: str, city: str, metrics: dict, detail: dict,
+          to: str | None = None) -> dict:
+    return {"kind": "car", "device": "car", "date": iso(t), "title": title, "text": text,
+            "fields": {"year": str(t.year), "month": f"{t.year}-{t.month:02d}", "event": event, "city": city},
+            "event": event, "from": None, "to": to, "distance_km": None, "duration_min": None, "energy_kwh": None,
+            "metrics": metrics, "detail": detail}
+
+
+class Timeline:
+    """Where the car is, its charge and its odometer at any time, read off the simulated trips and charges."""
+
+    def __init__(self, base: list[dict]):
+        self.trips = sorted((r for r in base if r["event"] == "行程"), key=_T)
+        self.t0 = [_T(r) for r in self.trips]
+        self.t1 = [t + dt.timedelta(minutes=r["duration_min"]) for t, r in zip(self.t0, self.trips)]
+        self.charges = sorted((r for r in base if r["event"] == "充电"), key=_T)
+        self.c0 = [_T(r) for r in self.charges]
+        self.c1 = []
+        for t, r in zip(self.c0, self.charges):
+            end = t + dt.timedelta(minutes=r["duration_min"])
+            k = bisect.bisect_right(self.t0, t)
+            # one session (2026-05-24) runs past an early drive: it had reached its level by then
+            self.c1.append(min(end, self.t0[k]) if k < len(self.t0) else end)
+        # stays: (arriving trip index or -1, place, city, arrival or None, departure or None)
+        self.stays = []
+        for i in range(-1, len(self.trips)):
+            self.stays.append((i, self.trips[i]["to"] if i >= 0 else HOME,
+                               self.trips[i]["fields"]["city"] if i >= 0 else "北京",
+                               self.t1[i] if i >= 0 else None,
+                               self.t0[i + 1] if i + 1 < len(self.trips) else None))
+
+    def odo_before(self, i: int) -> float:
+        return self.trips[i - 1]["odometer_km"] if i > 0 else ODO_START
+
+    def state(self, t: dt.datetime) -> dict:
+        i = bisect.bisect_right(self.t0, t) - 1
+        if i >= 0 and t < self.t1[i]:
+            r = self.trips[i]
+            f = (t - self.t0[i]) / (self.t1[i] - self.t0[i])
+            odo0 = self.odo_before(i)
+            return {"mode": "drive", "trip": r, "stay": i, "city": r["fields"]["city"],
+                    "soc": r["soc_start"] + (r["soc_end"] - r["soc_start"]) * f,
+                    "odo": odo0 + (r["odometer_km"] - odo0) * f}
+        _, loc, city, since, until = self.stays[i + 1]
+        st = {"mode": "park", "stay": i + 1, "loc": loc, "city": city, "since": since, "until": until,
+              "soc": self.trips[i]["soc_end"] if i >= 0 else self.trips[0]["soc_start"],
+              "odo": self.trips[i]["odometer_km"] if i >= 0 else ODO_START}
+        j = bisect.bisect_right(self.c0, t) - 1
+        if j >= 0 and (since is None or self.c0[j] >= since):
+            c = self.charges[j]
+            if t < self.c1[j]:
+                f = (t - self.c0[j]) / (self.c1[j] - self.c0[j])
+                st.update(mode="charge", charge=c, city=c["fields"]["city"],
+                          soc=c["soc_start"] + (c["soc_end"] - c["soc_start"]) * f)
+            else:
+                st["soc"] = c["soc_end"]
+        return st
+
+    def charges_in(self, a: dt.datetime | None, b: dt.datetime | None) -> list[dict]:
+        return [c for c, t in zip(self.charges, self.c0) if (a is None or t >= a) and (b is None or t < b)]
+
+
+def _low_tyres(base: list[dict], tl: Timeline) -> list[tuple[dt.datetime, dt.datetime, int, float]]:
+    """(from, until, wheel, bar) for each 胎压偏低 reminder: low from that morning until the end of the
+    first drive after the reminder (the driver then pumps the tyre up)."""
+    out = []
+    for r in base:
+        if r["event"] == "提醒" and r.get("kind_detail") == "胎压偏低":
+            m = LOW_RE.search(r["text"])
+            t = _T(r)
+            k = bisect.bisect_left(tl.t0, t)
+            until = tl.t1[k] if k < len(tl.t0) else AS_OF
+            out.append((t.replace(hour=0, minute=0), until, WHEELS.index(m.group(1)), float(m.group(2))))
+    return out
+
+
+def _cold_tyres(t: dt.datetime, temp: float, rng: random.Random, low) -> tuple[list[float], int | None]:
+    bars = [2.52 + off + 0.008 * (temp - 20) + rng.uniform(-0.02, 0.02) for off in WHEEL_OFFSET]
+    wheel = None
+    for a, b, w, bar in low:
+        if a <= t < b:
+            bars[w], wheel = bar, w
+    return [round(x, 1) for x in bars], wheel
+
+
+def fine_records(base: list[dict]) -> list[dict]:
+    """The FINE_EVENTS records, derived from the simulated trips, charges and reminders."""
+    tl = Timeline(base)
+    low = _low_tyres(base, tl)
+    out: list[dict] = []
+    locks: list[tuple[dt.datetime, bool]] = []
+    sentry_on: dict[int, dt.datetime] = {}
+
+    # ---- each stop: lock / unlock, 停车记录, 哨兵模式
+    for k, (i, loc, city, arrive, depart) in enumerate(tl.stays):
+        rng = _rng("fine-stay", (arrive or depart).isoformat())
+        end = depart or AS_OF
+        gap = (end - arrive).total_seconds() / 60 if arrive else None
+        via = "服务区" in loc
+        lock_t = None
+        if arrive and gap >= SHORT_STOP:
+            forgot = not via and gap >= 25 and rng.random() < 0.012
+            if forgot:
+                lock_t = arrive + dt.timedelta(minutes=rng.randint(9, 14))
+                how = "离车后车门未锁，车机推送提醒后通过手机 App 远程锁车"
+            else:
+                lock_t = arrive + dt.timedelta(minutes=rng.randint(1, 3))
+                how = rng.choices(["离车自动落锁", "手机 App 锁车", "NFC 卡片锁车"], weights=[72, 14, 14])[0]
+            locks.append((lock_t, True))
+            st = tl.state(lock_t)
+            out.append(_fine(lock_t, "车锁", f"车锁 · {loc} · 上锁",
+                             f"{lock_t:%H:%M} 门锁上锁（{how}）：车门、车窗、天窗和后备箱均已关闭，"
+                             f"位置 {loc}{INDOOR.get(loc, '')}，电量 {rnd(st['soc'])}%，里程表 {rnd(st['odo']):,} 公里。", city,
+                             {"locked": 1, "soc": rnd(st["soc"]), "odometer_km": rnd(st["odo"])},
+                             {"method": how, "location": loc}))
+        if depart and (arrive is None or gap >= SHORT_STOP):
+            t = depart - dt.timedelta(minutes=rng.randint(2, 5))
+            if lock_t and t <= lock_t:
+                t = lock_t + dt.timedelta(minutes=1)
+            how = rng.choices(["手机蓝牙钥匙靠近解锁", "NFC 卡片解锁", "手机 App 远程解锁"], weights=[80, 15, 5])[0]
+            locks.append((t, False))
+            st = tl.state(t)
+            out.append(_fine(t, "车锁", f"车锁 · {loc} · 解锁",
+                             f"{t:%H:%M} 门锁解锁（{how}），位置 {loc}{INDOOR.get(loc, '')}，电量 {rnd(st['soc'])}%，"
+                             f"里程表 {rnd(st['odo']):,} 公里。", city,
+                             {"locked": 0, "soc": rnd(st["soc"]), "odometer_km": rnd(st["odo"])},
+                             {"method": how, "location": loc}))
+        if arrive is None or gap < SHORT_STOP or via:
+            continue
+        # 停车记录
+        suffix = INDOOR.get(loc, "")
+        s0 = tl.trips[i]["soc_end"]
+        charged = tl.charges_in(arrive, depart)
+        s1 = charged[-1]["soc_end"] if charged else s0
+        airport = loc in (place_name("pkx"), place_name("pek"))
+        fee = FEE_RE.search(tl.trips[i + 1]["text"]) if depart and airport else None
+        text = f"{_when(arrive)} 车辆停入{loc}{suffix}，"
+        if depart:
+            leave = f"{depart:%H:%M}" if depart.date() == arrive.date() else \
+                f"{cn_md(depart.date())}（{weekday_cn(depart.date())}）{depart:%H:%M}"
+            text += f"{leave} 驶离，共停放 {_span(gap)}"
+        else:
+            text += f"截至 {_md_hm(AS_OF)} 仍在停放，已停放 {_span(gap)}"
+        metrics = {"duration_min": int(round(gap)), "soc_start": s0, "soc_end": s1}
+        if fee:
+            text += f"，停车费 ¥{fee.group(2)}（按 {fee.group(1)} 天计）"
+            metrics["fee_yuan"] = int(fee.group(2))
+        text += "。" + (f"停放期间在{charged[-1]['station']}充电，电量 {s0}% → {s1}%。" if charged
+                       else f"停放期间电量保持 {s0}%。")
+        out.append(_fine(arrive, "停车记录", f"停车记录 · {_span(gap)}" + ("" if depart else "（停放中）") + f" · {loc}",
+                         text, city, metrics,
+                         {"location": loc, "arrive": iso(arrive), "depart": iso(depart) if depart else None,
+                          "ongoing": depart is None}, to=loc))
+        # 哨兵模式 in public car parks (from OTA V4.8 on)
+        if arrive >= SENTRY_FROM and loc not in NO_SENTRY and gap >= 30:
+            t = lock_t + dt.timedelta(minutes=1)
+            sentry_on[k] = t
+            out.append(_fine(t, "哨兵模式", f"哨兵模式 · {loc} · 已开启",
+                             f"{t:%H:%M} 哨兵模式开启：车辆停放于{loc}{suffix}并已上锁，4 路摄像头与车身传感器待命，"
+                             f"电量 {s0}%。", city, {"alert": 0, "soc": s0}, {"location": loc}))
+            if rng.random() < (0.25 if gap > 1440 else 0.07):
+                lo, hi = t + dt.timedelta(minutes=20), end - dt.timedelta(minutes=10)
+                if hi > lo:
+                    ta = lo + dt.timedelta(minutes=rng.randint(0, int((hi - lo).total_seconds() // 60)))
+                    sec = rng.randint(15, 75)
+                    side = rng.choice(["左侧", "右侧", "车头", "车尾"])
+                    out.append(_fine(ta, "哨兵模式", f"哨兵模式 · {loc} · 有人靠近",
+                                     f"{ta:%H:%M} 哨兵模式告警：车辆{side}有人停留约 {sec} 秒，已录像 1 段（{sec + 10} 秒）"
+                                     f"并推送到手机，车身振动与门锁无异常，位置 {loc}{suffix}。", city,
+                                     {"alert": 1, "seconds": sec}, {"location": loc, "side": side}))
+    locks.sort()
+    lock_at = [t for t, _ in locks]
+
+    # ---- each drive: 胎压监测 at the end, 驾驶评分; the first drive of a day: 车辆自检, maybe 远程空调
+    first_of_day: dict[dt.date, int] = {}
+    for i, t in enumerate(tl.t0):
+        first_of_day.setdefault(t.date(), i)
+    was_low = None
+    for i, (r, t0, t1) in enumerate(zip(tl.trips, tl.t0, tl.t1)):
+        rng = _rng("fine-trip", t0.isoformat())
+        city = r["fields"]["city"]
+        mins = r["duration_min"]
+        if first_of_day.get(t0.date()) == i:
+            _, loc, pcity, since, _ = tl.stays[i]
+            t = t0 - dt.timedelta(minutes=1)
+            temp = ambient(loc, pcity, t)
+            bars, wheel = _cold_tyres(t, temp, rng, low)
+            volt = round(rng.uniform(12.3, 12.6) if t.month in (12, 1, 2) else rng.uniform(12.4, 12.8), 1)
+            soh = rnd(curve(SOH, t.date()))
+            ver = version_at(t)
+            mv = rng.randint(8, 18)
+            cell = int(round(temp + rng.uniform(1.5, 4.0)))
+            warn = (f"，提示 1 项：{WHEELS[wheel]}轮胎压偏低（{bars[wheel]:.1f} bar，建议值 2.5 bar）"
+                    if wheel is not None else "")
+            text = (f"{t:%H:%M} 车辆自检（上电）：故障码 0 个{warn}；动力电池健康度 {soh}%，电芯最大压差 {mv} mV，"
+                    f"电芯最高温度 {cell}°C；12V 蓄电池 {volt:.1f} V；冷态胎压 "
+                    + "、".join(f"{w} {b:.1f}" for w, b in zip(WHEELS, bars)) + f" bar；车机系统 {ver}。")
+            out.append(_fine(t, "车辆自检", f"车辆自检 · {t:%H:%M} · "
+                             + ("无故障" if wheel is None else f"{WHEELS[wheel]}轮胎压偏低"), text, pcity,
+                             {"battery_12v": volt, "soh_pct": soh, "cell_delta_mv": mv, "cell_max_c": cell,
+                              "tyre_fl": bars[0], "tyre_fr": bars[1], "tyre_rl": bars[2], "tyre_rr": bars[3]},
+                             {"version": ver, "location": loc,
+                              "warnings": [f"{WHEELS[wheel]}轮胎压偏低"] if wheel is not None else []}))
+            # pre-heat on a cold morning while the car is still on the home wallbox
+            plugged = [c for c in tl.charges_in(since, t0) if c["station"] == CHARGERS["home"][0]]
+            if loc == HOME and t0.hour < 10 and plugged and temp <= 8 and rng.random() < 0.6:
+                tc = t0 - dt.timedelta(minutes=rng.randint(15, 25))
+                cab0 = int(round(temp + rng.uniform(-0.5, 1.0)))
+                t2 = tc + dt.timedelta(minutes=rng.randint(9, 14))
+                c2 = rng.randint(19, 21)
+                out.append(_fine(tc, "远程空调", f"远程空调 · {_md_hm(tc)} · 预热",
+                                 f"{_when(tc)} 通过手机远程开启空调预热（目标 22°C）：车外 {int(round(temp))}°C，车内 {cab0}°C；"
+                                 f"{t2:%H:%M} 车内升至 {c2}°C。预热时车辆连着家用充电桩，由充电桩供电，没有消耗动力电池电量。",
+                                 pcity, {"target_c": 22, "outside_c": int(round(temp)), "cabin_start_c": cab0,
+                                         "cabin_end_c": c2}, {"mode": "预热", "location": loc}))
+        if mins >= 8:
+            t = t1 - dt.timedelta(minutes=1)
+            temp = life.temperature(t, city)
+            cold, wheel = _cold_tyres(t, temp, rng, low)
+            warm = min(0.2, 0.04 + 0.003 * mins)
+            bars = [round(b + warm, 1) for b in cold]
+            tyre_t = [int(round(temp + 5 + min(15, mins * 0.25) + rng.uniform(-1.5, 1.5))) for _ in WHEELS]
+            lo, hi = min(tyre_t), max(tyre_t)
+            tyre_txt = f"{lo}°C" if lo == hi else (f"{lo}°C 至 {hi}°C" if lo < 0 else f"{lo}—{hi}°C")
+            if wheel is not None:
+                status = f"{WHEELS[wheel]}轮胎压偏低，请尽快补气"
+            elif was_low is not None:
+                status = f"四轮胎压正常（{WHEELS[was_low]}轮已补气）"
+            else:
+                status = "四轮胎压正常"
+            was_low = wheel
+            text = (f"{_when(t)} 行驶后胎压：" + "、".join(f"{w} {b:.1f}" for w, b in zip(WHEELS, bars))
+                    + f" bar，胎温 {tyre_txt}，{status}。")
+            out.append(_fine(t, "胎压监测", f"胎压监测 · {_md_hm(t)} · " + ("偏低" if wheel is not None else "正常"),
+                             text, city, {"tyre_fl": bars[0], "tyre_fr": bars[1], "tyre_rl": bars[2],
+                                          "tyre_rr": bars[3], "tyre_temp_min": lo, "tyre_temp_max": hi},
+                             {"trip_start": iso(t0)}))
+        if r["distance_km"] >= 3:
+            t = t1 + dt.timedelta(minutes=1)
+            highway = r["avg_speed_kmh"] >= 55
+            acc = rng.choices([0, 1, 2, 3], weights=[55, 28, 12, 5])[0]
+            brk = rng.choices([0, 1, 2, 3], weights=[50, 30, 14, 6])[0]
+            turn = rng.choices([0, 1, 2], weights=[70, 24, 6])[0]
+            score = max(70, min(99, 97 - 3 * acc - 3 * brk - 2 * turn + rng.randint(-3, 2) + (1 if highway else 0)))
+            regen = rnd(r["energy_kwh"] * (rng.uniform(0.05, 0.11) if highway else rng.uniform(0.10, 0.20)), 1)
+            rate = r["energy_kwh"] / r["distance_km"] * 100
+            out.append(_fine(t, "驾驶评分", f"驾驶评分 · {t0:%H:%M} 出发 · {score} 分",
+                             f"{t0:%H:%M} 出发，{r['distance_km']:.1f} 公里，用时 {hm(mins)}，驾驶评分 {score} 分："
+                             f"急加速 {acc} 次，急减速 {brk} 次，急转弯 {turn} 次，能量回收 {regen:.1f} kWh，"
+                             f"平均电耗 {rate:.1f} kWh/百公里。", city,
+                             {"score": score, "hard_accel": acc, "hard_brake": brk, "sharp_turn": turn,
+                              "regen_kwh": regen, "kwh_per_100km": rnd(rate, 1)}, {"trip_start": iso(t0)}))
+
+    # ---- 充电进度 while a session runs (hourly on the wallbox, every 15 minutes on a fast charger)
+    for c, c0, c1 in zip(tl.charges, tl.c0, tl.c1):
+        if c1 < c0 + dt.timedelta(minutes=c["duration_min"]):
+            continue  # driven off early (see Timeline)
+        rng = _rng("fine-charge", c0.isoformat())
+        ac = c["power_kw"] <= 11
+        avg_kw = min(c["power_kw"], c["energy_kwh"] / ((c1 - c0).total_seconds() / 3600))
+        if ac:
+            t = c0.replace(minute=0, second=0) + dt.timedelta(hours=1)
+            step = dt.timedelta(hours=1)
+        else:
+            t, step = c0 + dt.timedelta(minutes=15), dt.timedelta(minutes=15)
+        while t <= c1 - dt.timedelta(minutes=10) and t <= AS_OF:
+            if t >= c0 + dt.timedelta(minutes=10):
+                f = (t - c0) / (c1 - c0)
+                soc = rnd(c["soc_start"] + (c["soc_end"] - c["soc_start"]) * f)
+                e = rnd(c["energy_kwh"] * f, 1)
+                eta = f"{c1:%H:%M}" if c1.date() == t.date() else f"次日 {c1:%H:%M}"
+                # a wallbox holds its power; a fast charger tapers off as the battery fills
+                kw = rnd(min(c["power_kw"], avg_kw * (rng.uniform(0.97, 1.0) if ac else 1.25 - 0.5 * f)), 1)
+                volt = rng.randint(220, 232) if ac else rng.randint(360, 405)
+                amp = int(round(kw * 1000 / volt))
+                out.append(_fine(t, "充电进度", f"充电进度 · {t:%H:%M} · {soc}%",
+                                 f"{t:%H:%M} 充电进度：电量 {soc}%，已充入 {e:.1f} kWh，当前功率 {kw:.1f} kW（{volt} V / "
+                                 f"{amp} A），{c['station']}，预计 {eta} 充至 {c['soc_end']}%。", c["fields"]["city"],
+                                 {"soc": soc, "charged_kwh": e, "power_kw": kw, "voltage_v": volt,
+                                  "current_a": amp},
+                                 {"station": c["station"], "session_start": iso(c0)}))
+            t += step
+
+    # ---- 车况 every two hours; hourly while the car is awake; every six hours once it has been parked a day
+    t = dt.datetime(START.year, START.month, START.day, tzinfo=CN8) - dt.timedelta(hours=1)
+    while t + dt.timedelta(hours=1) <= AS_OF:
+        t += dt.timedelta(hours=1)
+        st = tl.state(t)
+        parked = t - st["since"] if st["mode"] == "park" and st["since"] is not None else None
+        awake = st["mode"] == "drive" or (parked is not None and parked < dt.timedelta(hours=1))
+        if t.hour % SNAPSHOT_H and not awake:
+            continue
+        if parked is not None and parked >= dt.timedelta(days=1) and t.hour % 6:
+            continue
+        soc = rnd(st["soc"])
+        odo = rnd(st["odo"])
+        rng = _rng("fine-snap", t.isoformat())
+        if st["mode"] == "drive":
+            r = st["trip"]
+            where, place = f"行驶中（{r['from']} → {r['to']}）", f"{r['from']} → {r['to']}"
+            out_c = life.temperature(t, st["city"])
+            cab = 22 if out_c < 18 else 24 if out_c > 26 else out_c
+            lock = ""
+        else:
+            loc = st["loc"]
+            suffix = INDOOR.get(loc, "")
+            parked = (t - st["since"]).total_seconds() / 60 if st["since"] else None
+            gap = ((st["until"] or AS_OF) - st["since"]).total_seconds() / 60 if st["since"] else None
+            where = (f"充电中（{st['charge']['station']}）" if st["mode"] == "charge"
+                     else f"停放于{loc}{suffix}" + (f"（已停放 {_span(parked)}）" if parked else ""))
+            place = loc
+            out_c = ambient(loc, st["city"], t)
+            sun = max(0.0, math.sin(math.pi * (t.hour - 7) / 12)) * (11 if 5 <= t.month <= 9 else 6)
+            rest = out_c + 1 if loc in INDOOR else out_c + (sun if 7 <= t.hour <= 19 else 1)
+            if parked is not None and parked < 90:
+                hvac = 22 if out_c < 18 else 24 if out_c > 26 else out_c
+                rest = hvac + (rest - hvac) * parked / 90
+            cab = rest
+            if gap is not None and gap < SHORT_STOP:
+                lock = "，临时停车（未熄火）"
+            else:
+                n = bisect.bisect_right(lock_at, t) - 1
+                if st["since"] is None:  # parked (and locked) since before the period
+                    locked = n < 0 or locks[n][1]
+                else:
+                    locked = n >= 0 and locks[n][1] and locks[n][0] >= st["since"]
+                lock = "，车门已上锁" if locked else "，车门未上锁"
+                if st["stay"] in sentry_on and sentry_on[st["stay"]] <= t:
+                    lock += "，哨兵模式开启中"
+        out_c, cab = int(round(out_c + rng.uniform(-0.4, 0.4))), int(round(cab + rng.uniform(-0.4, 0.4)))
+        rng_km = int(soc / 100 * CAP / 0.18)
+        out.append(_fine(t, "车况", f"车况 · {_md_hm(t)} · 电量 {soc}%",
+                         f"{_when(t)} 车况：{where}，电量 {soc}%，预估续航 {rng_km} 公里，里程表 {odo:,} 公里{lock}，"
+                         f"车外 {out_c}°C，车内 {cab}°C。", st["city"],
+                         {"soc": soc, "range_km": rng_km, "odometer_km": odo, "outside_c": out_c, "cabin_c": cab},
+                         {"state": {"drive": "行驶", "park": "停放", "charge": "充电"}[st["mode"]], "location": place}))
+    return [r for r in out if _T(r) <= AS_OF]
+
+
 def build() -> list[dict]:
     recs = simulate()
     recs += summaries(recs)
+    # After the records above (stable sort): at equal times they keep their order, so their own
+    # order is exactly what it was without the telematics.
+    recs += fine_records([r for r in recs if r["event"] in BASE_EVENTS])
     order = {"周报": 1, "月报": 2}
     recs.sort(key=lambda r: (dt.datetime.fromisoformat(r["date"]), order.get(r["event"], 0)))
     return [{"id": i, **r} for i, r in enumerate(recs, 1)]
 
 
 def main() -> None:
+    path = OUT / "car.jsonl"
+    old = read_jsonl(path) if path.exists() else []
     recs = build()
-    write_jsonl(OUT / "car.jsonl", recs)
-    print(f"[car] {len(recs)} records -> {OUT / 'car.jsonl'}", dict(Counter(r["event"] for r in recs)))
+    write_jsonl(path, recs)
+    print(f"[car] {len(recs)} records -> {path}", dict(Counter(r["event"] for r in recs)))
+    remap_presets("car", old, recs)
 
 
 if __name__ == "__main__":

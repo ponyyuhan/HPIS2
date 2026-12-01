@@ -118,3 +118,48 @@ def write_json(path: Path, obj) -> None:
 def visible_files(folder: Path, suffix: str) -> list[Path]:
     """Files with a suffix, skipping macOS '._*' sidecars (exFAT/SMB volumes)."""
     return sorted(p for p in folder.glob(f"*{suffix}") if not p.name.startswith("._"))
+
+
+def record_key(rec: dict) -> tuple:
+    """What identifies a watch / car record across rebuilds (ids follow the line order and may shift)."""
+    return rec["date"], rec["title"], rec["text"]
+
+
+def remap_presets(kind: str, old: list[dict], new: list[dict], path: Path | None = None) -> None:
+    """Keep the evidence ids of ``presets.json`` on the same records after a rebuild renumbered them.
+
+    ``presets.json`` is edited by hand after ``presets.py`` wrote it, so a rebuild must not regenerate it;
+    only the ids of the presets of ``kind`` are rewritten (old id -> record -> new id). Ids whose record
+    no longer exists are left as they are and reported (``validate.py`` then flags the preset).
+    """
+    path = path or OUT / "presets.json"
+    if not old or not path.exists():
+        return
+    new_id = {record_key(r): r["id"] for r in new}
+    old_to_new = {r["id"]: new_id.get(record_key(r)) for r in old}
+    presets = json.loads(path.read_text("utf-8"))
+    changed, missing = 0, []
+
+    def remap(ids: list) -> list:
+        nonlocal changed
+        out = []
+        for i in ids:
+            j = old_to_new.get(i)
+            if j is None:
+                missing.append(i)
+                j = i
+            changed += j != i
+            out.append(j)
+        return out
+
+    for p in presets:
+        if p.get("kind") != kind:
+            continue
+        for holder in (p, p.get("gold") or {}):
+            for key in ("evidence_ids", "distractor_ids"):
+                if isinstance(holder.get(key), list):
+                    holder[key] = remap(holder[key])
+    if changed:
+        write_json(path, presets)
+    print(f"[presets] {kind}: {changed} evidence ids renumbered in {path.name}"
+          + (f"; NOT FOUND in the new data: {sorted(set(missing))}" if missing else ""))
