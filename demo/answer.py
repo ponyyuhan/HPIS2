@@ -24,7 +24,7 @@ import time
 from . import config
 
 REPLAY_DIR = config.RUNTIME / "answers"
-NATURAL_MAX_TOKENS = 1600  # an answer with the neutral prompt (no length rule) must not be cut short
+NATURAL_MAX_TOKENS = 700  # the neutral prompt asks for about 300 characters; this is only a hard stop
 
 
 def _key(question: str, model: str, evidence: list[dict], *, kind: str = "mail", note: str | None = None,

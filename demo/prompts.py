@@ -419,7 +419,7 @@ def _build_multi_messages(question, evidence, devices, note, natural=False):
     return messages, _context("multi", MULTI_PROMPT, intro, sections, tail)
 
 
-NATURAL_PROMPT = "你是个人数据问答助手。系统已检索出与问题相关的记录，请根据这些记录回答用户的问题。"
+NATURAL_PROMPT = "你是个人数据问答助手。系统已检索出与问题相关的记录，请根据这些记录简要回答用户的问题，控制在300字以内。"
 
 
 def _build_natural_messages(question, evidence, devices):
