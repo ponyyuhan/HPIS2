@@ -183,7 +183,7 @@ const MULTI = {
 // The two HPIC 1.0 scenarios (status.multi.scenarios; this copy only for a server that does not send them yet)
 const SCENARIOS = [
   { id: "sync", label: "场景一 · 先同步到手机", issue: "性能差", route: "phone", choose: "many", devices: ["pc", "car", "watch"], default: ["pc", "car", "watch"] },
-  { id: "direct", label: "场景二 · 单设备直传", issue: "准确性差", route: "direct", choose: "one", devices: ["phone", "pc", "car", "watch"], default: ["watch"] },
+  { id: "direct", label: "场景二 · 单设备直传", issue: "准确性差", route: "direct", choose: "one", devices: ["pc", "car", "watch"], default: ["watch"] },
 ];
 const scenarios = () => (state.multi?.scenarios?.length ? state.multi.scenarios : SCENARIOS);
 // HPIC 2.0's scenario number on this page: 场景三 after two HPIC 1.0 scenarios, 场景二 after one (status.multi.v2_label)
@@ -220,7 +220,7 @@ function topoSync() {
 // 场景二: one device uploads only its own data straight to HPIC 1.0; the phone and the other devices are not involved
 function topoDirect(dev) {
   const nodes = [PHONE, P1NODE()];
-  const links = dev === "phone" ? [["edge", "dev", "cloud", "", { from: [286, 22], to: [358, 22], lpos: [322, 14], vpos: [322, 40] }]] : [];
+  const links = [];
   for (const [d, y] of COL) {
     nodes.push([d, 20, DEVICES[d].icon, DEVICES[d].label, "", { y, small: true }]);
     if (d === dev) links.push(["edge", d, "cloud", "", { from: [122, y], to: [372, 44], vpos: [250, y - (y - 44) * 0.51 + 22] }]);
@@ -2683,10 +2683,9 @@ function scenHtml() {
   const opts = scenarios().map((x) => `<button type="button" role="radio" class="sopt${x.id === sc.id ? " active" : ""}" data-scen="${esc(x.id)}" aria-checked="${x.id === sc.id}"><span>${esc(x.label)}</span><em>${esc(x.issue)}</em></button>`).join("");
   const devs = (sc.devices || []).map((d) => {
     const on = pick.includes(d);
-    const name = d === "phone" ? "主设备" : deviceOf(d).label; // the phone asks in both lanes: here it is the 主设备
-    return `<button type="button" role="${one ? "radio" : "checkbox"}" aria-checked="${on}" class="sdev${on ? " on" : ""}${one ? " one" : ""}" data-dev="${esc(d)}">${ICON(deviceOf(d).icon)}${esc(name)}</button>`;
+    return `<button type="button" role="${one ? "radio" : "checkbox"}" aria-checked="${on}" class="sdev${on ? " on" : ""}${one ? " one" : ""}" data-dev="${esc(d)}">${ICON(deviceOf(d).icon)}${esc(deviceOf(d).label)}</button>`;
   }).join("");
-  return `<span class="scen">${solo() ? "" : `<span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span>`}<span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
+  return `<span class="scen">${solo() ? "" : `<span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span>`}<span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="smain" title="手机是主设备：两边都由手机提问">${ICON("smartphone")}主设备</span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
 }
 // a device just chosen for HPIC 1.0 (场景一: synced to the phone; 场景二: the one that uploads): its data moves in
 // both drawings, to the phone or HPIC 1.0 on the left, and on the right into HPIS, where HPIC 2.0 keeps it encrypted

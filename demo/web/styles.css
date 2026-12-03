@@ -1162,6 +1162,9 @@ body.scoreboard main { padding-bottom: 1rem; }
 .sopt.active { color: var(--on-accent); background: var(--grad-plain); box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--plain) 85%, transparent); }
 .sopt.active em { color: #a33a1c; background: rgba(255, 255, 255, .92); }
 .sdevs { display: inline-flex; align-items: center; gap: .35rem; }
+/* the phone: the 主设备 that asks in both lanes, shown, not chosen */
+.smain { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line-2); background: var(--well); color: var(--text); border-radius: 999px; padding: .3rem .75rem .3rem .6rem; font-size: .86rem; font-weight: 700; white-space: nowrap; cursor: default; margin-right: .35rem; }
+.smain .i { width: 1em; height: 1em; color: var(--v2); }
 .sdevs__label { font-size: .82rem; font-weight: 650; color: var(--muted); white-space: nowrap; margin-right: .1rem; }
 .sdev { display: inline-flex; align-items: center; gap: .3rem; border: 1px dashed var(--line-2); background: transparent; color: var(--dim); border-radius: 999px; padding: .3rem .7rem .3rem .55rem; font-size: .86rem; font-weight: 680; white-space: nowrap; transition: color .2s, background .2s, border-color .2s; }
 .sdev .i { width: 1em; height: 1em; }

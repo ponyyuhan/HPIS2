@@ -240,7 +240,7 @@ MULTI_SCENARIOS = [
     {"id": "sync", "name": "先同步到手机", "issue": "性能差", "route": "phone", "choose": "many",
      "devices": ["pc", "car", "watch"], "default": ["pc", "car", "watch"]},
     {"id": "direct", "name": "单设备直传", "issue": "准确性差", "route": "direct", "choose": "one",
-     "devices": ["phone", "pc", "car", "watch"], "default": ["watch"]},
+     "devices": ["pc", "car", "watch"], "default": ["watch"]},
 ]
 
 
