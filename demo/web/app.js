@@ -2685,7 +2685,7 @@ function scenHtml() {
     const on = pick.includes(d);
     return `<button type="button" role="${one ? "radio" : "checkbox"}" aria-checked="${on}" class="sdev${on ? " on" : ""}${one ? " one" : ""}" data-dev="${esc(d)}">${ICON(deviceOf(d).icon)}${esc(deviceOf(d).label)}</button>`;
   }).join("");
-  return `<span class="scen">${solo() ? "" : `<span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span>`}<span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="smain" title="手机是主设备：两边都由手机提问">${ICON("smartphone")}主设备</span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
+  return `<span class="scen">${solo() ? "" : `<span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span>`}<span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="smain" title="手机是主设备：两边都由手机提问">${ICON("smartphone")}<span>主设备</span><b>手机</b></span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
 }
 // a device just chosen for HPIC 1.0 (场景一: synced to the phone; 场景二: the one that uploads): its data moves in
 // both drawings, to the phone or HPIC 1.0 on the left, and on the right into HPIS, where HPIC 2.0 keeps it encrypted
