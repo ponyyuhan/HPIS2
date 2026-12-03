@@ -33,7 +33,7 @@ const state = {
   kind: "mail", // data kind the lanes are set up for: the selected preset's, then the run's plan
   device: null, // device id, only when the server names devices
   run: null, // { kind, device, total } of the current or last run
-  net: { edge: { gbps: 1, rtt_ms: 30 }, cloud: { gbps: 50, rtt_ms: 0.5 } },
+  net: { edge: { gbps: 0.2, rtt_ms: 30 }, cloud: { gbps: 10, rtt_ms: 0.5 } },
 };
 
 // ------------------------------------------------------------------ format
@@ -144,7 +144,7 @@ const LANES = {
     title: "端侧直传机密计算平台HPIC1.0", tag: "1.0", icon: "cloud-upload",
     ribbon: "HPIC 1.0 · 每次提问上传全部数据", ribbonIcon: "cloud-upload",
     desc: "每次提问由手机把同步来的整个邮箱上传到 HPIC 1.0，在机密计算环境内现场检索并回答",
-    stages: [["upload", "上传邮箱"], ["retrieve", "云端检索"], ["generate", "模型作答"]],
+    stages: [["upload", "上传任务、上下文及本地数据"], ["retrieve", "数据处理"], ["generate", "模型作答"]],
     nodes: [["dev", 70, "smartphone", "手机", "已同步 10 万封邮件"], ["cloud", 486, "cpu", "HPIC 1.0", "机密计算"]],
     links: [["edge", "dev", "cloud", "邮件与附件 · 分批上传"]],
   },
@@ -152,29 +152,40 @@ const LANES = {
     title: "HPIC2.0：<wbr>端侧+<wbr>机密计算平台+<wbr>安全存储平台", tag: "2.0", icon: "shield-check", // <wbr>: wraps after a + only
     ribbon: "HPIC 2.0 · 一次加密存储，按需密态检索", ribbonIcon: "database",
     desc: "SSE 在密文索引上精确筛选，向量在可信计算区内精确排序，只取回命中的几封密文",
-    stages: [["request", "加密上传"], ["search", "密态检索"], ["generate", "模型作答"]],
+    stages: [["request", "上传任务、上下文及本地数据"], ["search", "数据处理"], ["generate", "模型作答"]],
     nodes: [["dev", 56, "smartphone", "手机", "掌控密钥"], ["hpic", 290, "cpu", "HPIC", "机密计算平台"], ["hpis", 512, "database", "HPIS", "安全存储平台"]],
-    links: [["edge", "dev", "hpic", "推理请求 + 目标索引密文"], ["cloudl", "hpic", "hpis", "部分数据密文"]],
+    // store: on the first question on its data (会议总结1, 德国出差1) the phone also stores that data in HPIS, over the top
+    links: [["edge", "dev", "hpic", "推理请求 + 目标索引密文"], ["cloudl", "hpic", "hpis", "部分数据密文"],
+      ["store", "dev", "hpis", "本地数据加密 · 存入 HPIS", { from: [56, 30], via: [[56, 17], [512, 17]], to: [512, 30], lpos: [196, 11], vpos: [410, 11], cls: "hstore" }]],
   },
 };
 // 多端协同 (SPEC-scenarios): HPIC 1.0 in one of the page's scenarios (left), HPIC 2.0 as the next one (right).
 // Each lane draws its devices instead of the two-node flow; texts that depend on the scenario are set in applyMulti.
 const MULTI = {
-  plain: { ...LANES.plain, stages: [["upload", "上传数据"], ["retrieve", "现场检索"], ["generate", "模型作答"]] },
+  plain: {
+    ...LANES.plain,
+    get title() { return solo() ? "端侧直传机密计算平台" : LANES.plain.title; },
+    get tag() { return solo() ? "" : LANES.plain.tag; },
+    stages: [["upload", "上传数据"], ["retrieve", "现场检索"], ["generate", "模型作答"]],
+  },
   v2: {
     ...LANES.v2,
-    get ribbon() { return `${v2Scen()} · HPIC 2.0`; },
+    stages: [["request", "加密上传"], ["search", "密态检索"], ["generate", "模型作答"]],
+    get ribbon() { return v2Scen() ? `${v2Scen()} · HPIC 2.0` : "HPIC 2.0"; },
     desc: "各设备的数据已加密存入 HPIS。手机只发一次密封请求，HPIC 2.0 按设备逐个密态检索",
   },
 };
 // The two HPIC 1.0 scenarios (status.multi.scenarios; this copy only for a server that does not send them yet)
 const SCENARIOS = [
-  { id: "sync", label: "场景一 · 先同步到手机", issue: "性能差", route: "phone", choose: "many", devices: ["watch", "pc", "car"], default: ["watch", "pc", "car"] },
-  { id: "direct", label: "场景二 · 单设备直传", issue: "准确性差", route: "direct", choose: "one", devices: ["watch", "pc", "car"], default: ["watch"] },
+  { id: "sync", label: "场景一 · 先同步到手机", issue: "性能差", route: "phone", choose: "many", devices: ["pc", "car", "watch"], default: ["pc", "car", "watch"] },
+  { id: "direct", label: "场景二 · 单设备直传", issue: "准确性差", route: "direct", choose: "one", devices: ["pc", "car", "watch"], default: ["watch"] },
 ];
 const scenarios = () => (state.multi?.scenarios?.length ? state.multi.scenarios : SCENARIOS);
 // HPIC 2.0's scenario number on this page: 场景三 after two HPIC 1.0 scenarios, 场景二 after one (status.multi.v2_label)
-const v2Scen = () => state.multi?.v2_label || `场景${"一二三四"[scenarios().length] || "三"}`;
+const v2Scen = () => state.multi?.v2_label ?? `场景${"一二三四"[scenarios().length] || "三"}`;
+// only one HPIC 1.0 scenario on this page: 多端协同 names it by itself (单设备直传), without 场景 numbers or 「HPIC 1.0」
+const solo = () => scenarios().length === 1;
+const p1Name = () => (solo() ? scenario().label : "HPIC 1.0");
 const scenario = () => scenarios().find((s) => s.id === state.scen) || scenarios()[0];
 // what HPIC 1.0 gets in the chosen scenario: route "phone" → the phone and the devices synced to it; "direct" → one device
 function hpic1Pick() {
@@ -188,11 +199,12 @@ const nid = (d) => (d === "phone" ? "dev" : d);
 // Topologies (one 480 x 160 drawing): the phone (主设备) always sits on top, apart from the column of watch, PC
 // and car; HPIC top right. Device nodes are small with their text on the right, the others wide pills.
 const TOPO_VIEW = "0 -2 480 162";
-const COL = [["watch", 68], ["pc", 106], ["car", 144]];
+const COL = [["pc", 68], ["car", 106], ["watch", 144]];
 const PHONE = ["dev", 214, "smartphone", "手机（主设备）", "", { y: 22, wide: 140 }];
 // 场景一: watch, PC and car sync to the phone; the phone uploads everything to HPIC 1.0 for every question
+const P1NODE = () => (solo() ? ["cloud", 420, "cpu", "机密计算平台", "不保存数据", { y: 22, wide: 120 }] : ["cloud", 420, "cpu", "HPIC 1.0", "机密计算", { y: 22, wide: 120 }]);
 function topoSync() {
-  const nodes = [PHONE, ["cloud", 420, "cpu", "HPIC 1.0", "机密计算", { y: 22, wide: 120 }]];
+  const nodes = [PHONE, P1NODE()];
   const links = [["edge", "dev", "cloud", "每次提问上传", { from: [286, 22], to: [358, 22], lpos: [322, 14], vpos: [322, 40] }]];
   for (const [d, y] of COL) {
     nodes.push([d, 20, DEVICES[d].icon, DEVICES[d].label, "", { y, small: true }]);
@@ -202,7 +214,7 @@ function topoSync() {
 }
 // 场景二: one device uploads only its own data straight to HPIC 1.0; the phone and the other devices are not involved
 function topoDirect(dev) {
-  const nodes = [PHONE, ["cloud", 420, "cpu", "HPIC 1.0", "机密计算", { y: 22, wide: 120 }]];
+  const nodes = [PHONE, P1NODE()];
   const links = [];
   for (const [d, y] of COL) {
     nodes.push([d, 20, DEVICES[d].icon, DEVICES[d].label, "", { y, small: true }]);
@@ -228,6 +240,19 @@ function topoV2() {
 
 // ------------------------------------------------------------------ flow diagram
 const flows = new Set();
+// the point a share k of the way along a polyline
+function along(pts, k) {
+  const seg = pts.slice(1).map((q, i) => Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]));
+  let d = k * seg.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < seg.length; i++) {
+    if (d <= seg[i] || i === seg.length - 1) {
+      const f = seg[i] ? Math.min(1, d / seg[i]) : 1;
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+    }
+    d -= seg[i];
+  }
+  return pts[pts.length - 1];
+}
 class Flow {
   constructor(host, cfg) {
     this.svg = document.createElementNS(NS, "svg");
@@ -246,15 +271,18 @@ class Flow {
     for (const [id, a, b, label, o = {}] of cfg.links) {
       const [x1, y1] = o.from || [pos[a].x + 40, pos[a].y];
       const [x2, y2] = o.to || [pos[b].x - 40, pos[b].y];
-      const g = this.el("g", {});
-      const base = this.el("path", { d: `M${x1} ${y1} L${x2} ${y2}`, class: `link${o.cls ? " link--" + o.cls : ""}` }, g);
-      const dash = this.el("path", { d: `M${x1} ${y1} L${x2} ${y2}`, class: "link-dash" }, g);
+      const g = this.el("g", { "data-link": id });
+      // a straight line, or a polyline through o.via
+      const pts = [[x1, y1], ...(o.via || []), [x2, y2]];
+      const d = "M" + pts.map((q) => q.join(" ")).join(" L");
+      const base = this.el("path", { d, class: `link${o.cls ? " link--" + o.cls : ""}` }, g);
+      const dash = this.el("path", { d, class: "link-dash" }, g);
       const [lx, ly] = o.lpos || [(x1 + x2) / 2, (y1 + y2) / 2 - 14];
       const lab = this.el("text", { x: lx, y: ly, class: "llabel" }, g);
       lab.textContent = label;
       const [vx, vy] = o.vpos || [(x1 + x2) / 2, (y1 + y2) / 2 + 24];
       const val = this.el("text", { x: vx, y: vy, class: "lbytes" }, g);
-      this.links[id] = { x1, x2, y1, y2, base, dash, lab, val, g, lx, ly, vx, vy };
+      this.links[id] = { x1, x2, y1, y2, base, dash, lab, val, g, lx, ly, vx, vy, pts: o.via ? pts : null };
     }
     for (const [id, x, icon, label, sub, o = {}] of cfg.nodes) {
       const y = o.y ?? 58;
@@ -446,6 +474,7 @@ class Flow {
     const at = (p, t) => {
       const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       const k = p.reverse ? 1 - e : e;
+      if (p.l.pts) return along(p.l.pts, k);
       return [p.l.x1 + (p.l.x2 - p.l.x1) * k, p.l.y1 + (p.l.y2 - p.l.y1) * k];
     };
     this.packets = this.packets.filter((p) => {
@@ -632,7 +661,6 @@ function applyKind(kind, device) {
     L.flow.setTerminal(phone, L.id === "plain" ? `${synced ? "已同步 " : ""}${holdings(kind, device)}` : "掌控密钥");
     if (L.id === "plain") {
       L.flow.linkLabel("edge", K.link);
-      $('[data-stage="upload"] span', L.el).textContent = K.stage;
       $("[data-desc]", L.el).textContent = `每次提问由手机把${synced ? "同步来的" : ""}${K.whole}上传到 HPIC 1.0，在机密计算环境内现场检索并回答`;
     } else {
       $("[data-desc]", L.el).textContent = kind === "mail" ? L.cfg.desc : L.cfg.desc.replace("几封", "几条");
@@ -646,6 +674,10 @@ function applyKind(kind, device) {
 function resetLanes() {
   for (const L of Object.values(state.lanes)) {
     L.flow.reset();
+    if (L.el.classList.contains("first")) { // back to the usual drawing until a run says otherwise
+      L.el.classList.remove("first");
+      L.flow.svg.setAttribute("viewBox", "0 12 568 116");
+    }
     L.text = "";
     L.evidence = [];
     L.stageT = {};
@@ -1002,7 +1034,13 @@ function handle(ev, question) {
         break;
       }
       const info = planInfo(ev);
-      state.run = { ...state.run, ...info };
+      state.run = { ...state.run, ...info, first: !!ev.first };
+      // 会议总结1 / 德国出差1: HPIC 2.0 also stores this data in HPIS on this run (the store link over the top)
+      const V = lane("v2");
+      if (V) {
+        V.el.classList.toggle("first", !!ev.first);
+        V.flow.svg.setAttribute("viewBox", ev.first ? "0 0 568 128" : "0 12 568 116");
+      }
       if (info.kind !== state.kind || info.device !== state.device) applyKind(info.kind, info.device);
       if (info.kind === "photo") {
         const vision = modelVision();
@@ -1040,6 +1078,14 @@ function handle(ev, question) {
         stage(id, "retrieve", "start", t);
         f.node("cloud", "active", "现场检索中", "hot");
         if (L.multi && state.run?.route !== "direct") f.node("dev", "active", "已上传全部数据", "hot");
+      } else if (ev.stage === "request" && ev.state === "start" && ev.store) {
+        // the first question on this data: the phone encrypts it and stores it in HPIS, then sends the sealed request
+        stage(id, "request", "start", t);
+        f.node("dev", "active", "加密本地数据", "hot");
+        f.node("hpis", "active", "接收密文 · 存入", "hot");
+        f.hot("store", true);
+        f.stream("store", true, { kind: "cipher", every: 45, dur: 900 });
+        metric(id, "edge", 0, "bytes");
       } else if (ev.stage === "request" && ev.state === "start") {
         stage(id, "request", "start", t);
         f.node("dev", "active", L.multi ? "发出密封请求" : undefined, "hot");
@@ -1056,6 +1102,25 @@ function handle(ev, question) {
       } else if (ev.stage === "generate" && ev.state === "first") {
         stage(id, "generate", "start", L.stageT.generate ?? t);
       }
+      break;
+    }
+    case "store": { // HPIC 2.0, the first question on this data: its encrypted copy goes to HPIS
+      if (!L || L.done) break;
+      const f = L.flow;
+      metric(id, "edge", ev.edge_up, "bytes");
+      if (!ev.done) {
+        f.linkValue("store", `${bytesText(ev.edge_up)} / ${bytesText(ev.bytes)}`, "big");
+        stage(id, "request", "progress", t, Math.min(0.95, ev.edge_up / ev.bytes));
+        break;
+      }
+      f.stream("store", false);
+      f.hot("store", false);
+      f.linkValue("store", `${bytesText(ev.bytes)} · 已存入`, "big");
+      f.node("hpis", "active", "已存入 · 只有密文");
+      f.node("dev", "active", "发出密封请求", "hot");
+      f.hot("edge", true);
+      f.send("edge", { kind: "cipher", r: 4 });
+      f.linkValue("edge", bytesText(ev.request), "small");
       break;
     }
     case "upload": {
@@ -1281,7 +1346,8 @@ function verdict() {
   const tiles = [];
   // Upload per question, the measure the cover, the flow diagram and the cloud view all use.
   const pe = P.final.edge_up, ve = V2.final.edge_up;
-  tiles.push({ big: fold(pe / ve), title: "上传云端减少", sub: `HPIC 1.0 ${bytesText(pe)} → ${bytesText(ve)}` });
+  if (state.run?.first) tiles.push({ big: "首次", title: "本地数据加密存入 HPIS", sub: `本次上传 ${bytesText(ve)}；之后提问只发几 KB 的密封请求` });
+  else tiles.push({ big: fold(pe / ve), title: "上传云端减少", sub: `HPIC 1.0 ${bytesText(pe)} → ${bytesText(ve)}` });
   if (V2.decryptRows && total) {
     const share = (100 * V2.decryptRows) / total;
     tiles.push({ big: `${share < 0.1 ? share.toFixed(2) : share.toFixed(1)}<small>%</small>`, title: "HPIS 只读命中密文", sub: `${V2.decryptRows} / ${intText(total)} ${K.unit} · 云内 ${bytesText(V2.m.cloud)}` });
@@ -1309,7 +1375,7 @@ function verdict() {
 // A typed question has no preset facts: its rows are the records the HPIC 2.0 answer cites ([n] → that lane's
 // evidence item n), and HPIC 1.0 gets ✓ when its own answer cites the same record (kind + id).
 const BOARD = `<aside class="board card" id="board" aria-label="对比"></aside>`;
-const FACT_DEVICES = ["phone", "pc", "watch", "car"];
+const FACT_DEVICES = ["phone", "pc", "car", "watch"];
 const normFact = (x) => String(x).replace(/\s/g, "").replace(/[￥¥]/g, "").replace(/[,，]/g, "").replace(/：/g, ":");
 const devNames = (ds) => ds.map((d) => deviceOf(d).label).join("、");
 // the evidence numbers an answer cites, in order: [1] [1][3] [1,3] [1-3] 【2】 (read as prompts.parse_citations does)
@@ -1417,7 +1483,7 @@ function buildBoard(ctx) {
     .map((d) => factGroup(d) + facts.filter((r) => r.device === d).map(factRow).join("")).join("");
   host.className = `board card board--${perf ? "perf" : "acc"}`;
   host.innerHTML = `
-    <header class="brow board__head"><span class="board__title">${ICON(perf ? "gauge" : "check-circle")}${perf ? "性能对比" : "准确性对比"}</span><span class="bcol c1"><b>HPIC 1.0</b><small>${esc((sc.label || "").split(" · ")[0])}</small></span><span class="bcol c2"><b>HPIC 2.0</b><small>${esc(v2Scen())}</small></span></header>
+    <header class="brow board__head"><span class="board__title">${ICON(perf ? "gauge" : "check-circle")}${perf ? "性能对比" : "准确性对比"}</span><span class="bcol c1">${solo() ? `<b>${esc(sc.label || "")}</b>` : `<b>HPIC 1.0</b><small>${esc((sc.label || "").split(" · ")[0])}</small>`}</span><span class="bcol c2"><b>HPIC 2.0</b>${v2Scen() ? `<small>${esc(v2Scen())}</small>` : ""}</span></header>
     <div class="board__stats">${stats.map(([k, l]) => `<div class="brow bstat" data-k="${k}"><span class="bstat__k">${l}<em data-x></em></span><b class="bval c1" data-v="plain">—</b><b class="bval c2" data-v="v2">—</b></div>`).join("")}</div>
     <p class="board__note" data-note></p>
     <div class="facts${ctx.cited ? " facts--cited" : ""}">
@@ -1512,9 +1578,9 @@ function renderBoard() {
     put($("[data-note]", host), !ctx.live
       ? `${ICON("info")}<span>比较两边用到了几台设备的数据、答出了几条关键信息</span>`
       : missed.length
-        ? `${ICON("x")}<span><b>HPIC 1.0 漏掉 ${missed.length} 条：</b>${missed.map((r) => esc(r.label)).join("、")}</span>`
+        ? `${ICON("x")}<span><b>${esc(p1Name())}漏掉 ${missed.length} 条：</b>${missed.map((r) => esc(r.label)).join("、")}</span>`
         : empty ? `${ICON("info")}<span>没有可核对的记录</span>`
-        : sc.plain.done && (V.done || !ctx.cited) ? `${ICON("check")}<span>HPIC 1.0 没有漏掉关键信息</span>` : `${ICON("clock")}<span>核对中…</span>`, `board__note${missed.length ? " miss" : ""}`);
+        : sc.plain.done && (V.done || !ctx.cited) ? `${ICON("check")}<span>${esc(p1Name())}没有漏掉关键信息</span>` : `${ICON("clock")}<span>核对中…</span>`, `board__note${missed.length ? " miss" : ""}`);
   }
   // the checklist: one row per fact (or cited record), a cell per lane
   rows.forEach((r, i) => {
@@ -1706,7 +1772,7 @@ function noteXfer(L, ev) {
     case "stage":
       if (ev.stage === "upload" && ev.state === "start") x.t.up0 = ev.t;
       else if (ev.stage === "upload" && ev.state === "end") { x.t.up1 = ev.t; x.up = ev.edge_up; }
-      else if (ev.stage === "request" && ev.state === "start") { x.t.req = ev.t; x.req = ev.edge_up; }
+      else if (ev.stage === "request" && ev.state === "start") { x.t.req = ev.t; if (!ev.store) x.req = ev.edge_up; } // with store: the sealed request's own size
       break;
     case "upload": { // cumulative edge_up per batch; 多端协同 names the device of each batch
       const d = ev.device || (L.multi ? null : askedDevice());
@@ -1719,6 +1785,7 @@ function noteXfer(L, ev) {
       break;
     }
     case "sealed": x.req = ev.bytes; break;
+    case "store": if (ev.done) x.store = ev.bytes; break; // 单端问答, first question on the data: stored in HPIS now
     case "hpis": // 单端问答: HPIC 2.0 ⇄ HPIS
       x.hits.push({ device: askedDevice(), up: ev.up_bytes || 0, down: ev.down_bytes || 0, rows: ev.rows || 0 });
       x.t.hpis = ev.t;
@@ -1758,10 +1825,11 @@ function xferData() {
   }));
   const plainUp = px.final?.up ?? px.up ?? sumOf(devs, "sent");
   const req = vx.req ?? vx.final?.up ?? 0, hpisUp = sumOf(vx.hits, "up"), hpisDown = sumOf(vx.hits, "down");
+  const store = vx.store || 0; // 会议总结1 / 德国出差1: the data went into HPIS on this question
   const span = (a, b) => (a != null && b != null ? Math.max(0, b - a) : null);
   return {
-    devs, route, plainUp, req, hpisUp, hpisDown, rows: sumOf(vx.hits, "rows"),
-    v2Total: req + hpisUp + hpisDown,
+    devs, route, plainUp, req, hpisUp, hpisDown, store, rows: sumOf(vx.hits, "rows"),
+    v2Total: store + req + hpisUp + hpisDown,
     plainMs: span(px.t.up0, px.t.up1), v2Ms: span(vx.t.req, vx.t.hpis),
     terminal: route === "direct" ? state.run?.hpic1?.[0] || px.order[0] || "phone" : "phone",
     max: Math.max(1, ...devs.map((r) => Math.max(r.rest, r.sent))),
@@ -1774,8 +1842,9 @@ const CN_COUNT = ["", "一", "两", "三", "四", "五", "六", "七", "八", "�
 function xferConclusion(D) {
   const pUp = sizeText(D.plainUp), vUp = sizeText(D.v2Total);
   const left = D.devs.filter((r) => !r.got).map((r) => deviceOf(r.d).label);
+  if (D.store) return `传输上下文：HPIC 1.0 每次上传 ${pUp}；HPIC 2.0 这次先把数据加密存入 HPIS（${sizeText(D.store)}），之后每次只传约 ${sizeText(D.v2Total - D.store)}`;
   if (!left.length) return `传输上下文：HPIC 1.0 每次上传 ${pUp}，HPIC 2.0 只传 ${vUp}`;
-  const head = D.route === "direct" ? `HPIC 1.0 只上传了${deviceOf(D.terminal).label}的 ${pUp}` : `HPIC 1.0 每次上传 ${pUp}`;
+  const head = D.route === "direct" ? `${p1Name()}只上传了${deviceOf(D.terminal).label}的 ${pUp}` : `HPIC 1.0 每次上传 ${pUp}`;
   const all = CN_COUNT[D.devs.length] || String(D.devs.length);
   return `传输上下文：${head}，${left.join("、")}的数据都没有传；HPIC 2.0 只传 ${vUp}，${all}台设备的数据都在 HPIS 里`;
 }
@@ -1790,11 +1859,11 @@ function xferPlainHtml(D) {
   const sub = D.route === "direct" ? "直接上传" : D.route === "single" && D.devs[0]?.d === "phone" ? "终端" : "含同步来的数据";
   const rows = D.devs.map((r) => (r.got ? xferRow(D, r, r.sent, esc(sizeText(r.sent))) : xferRow(D, r, r.rest, "未上传", " off"))).join("");
   return `<section class="xflow xflow--plain" data-side="plain">
-    <header class="xflow__head"><span class="xtag">${ICON("cloud-upload")}HPIC 1.0</span>${D.scen ? `<span class="xscen">${esc(D.scen)}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 不保存数据</span></header>
+    <header class="xflow__head"><span class="xtag">${ICON("cloud-upload")}${D.scen && solo() ? esc(D.scen) : "HPIC 1.0"}</span>${D.scen && !solo() ? `<span class="xscen">${esc(D.scen)}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 不保存数据</span></header>
     <div class="xmap">
       <div class="xnode">${ICON(term.icon)}<b>${esc(term.label)}</b><small>${esc(sub)}</small></div>
       <div class="xpipe" data-pipe><i class="xpipe__flow"></i><span class="xpipe__label" data-pipelabel></span></div>
-      <div class="xnode xnode--dst">${ICON("cpu")}<b>HPIC 1.0</b><small data-recv>机密计算平台</small></div>
+      <div class="xnode xnode--dst">${ICON("cpu")}<b>${D.scen && solo() ? "机密计算平台" : "HPIC 1.0"}</b><small data-recv>${D.scen && solo() ? "不保存数据" : "机密计算平台"}</small></div>
       <div class="xbox"><div class="xbox__head">${ICON("layers")}<span>这次提问要上传的数据</span></div>${rows}</div>
     </div>
     <div class="xflow__foot"><span class="xcount__label">传输上下文</span><b class="xcount" data-count>0 B</b><span class="xcap">每次提问都要上传全部数据</span><span class="xtime" data-time></span></div>
@@ -1803,21 +1872,21 @@ function xferPlainHtml(D) {
 function xferV2Html(D) {
   const rows = D.devs.map((r) => xferRow(D, r, r.rest, esc(sizeText(r.rest)))).join("");
   return `<section class="xflow xflow--v2" data-side="v2">
-    <header class="xflow__head"><span class="xtag">${ICON("shield-check")}HPIC 2.0</span>${D.scen ? `<span class="xscen">${esc(v2Scen())}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 数据在 HPIS</span></header>
+    <header class="xflow__head"><span class="xtag">${ICON("shield-check")}HPIC 2.0</span>${D.scen && v2Scen() ? `<span class="xscen">${esc(v2Scen())}</span>` : ""}<span class="xflow__tee">${ICON("lock")}机密计算 · 数据在 HPIS</span></header>
     <div class="xmap">
       <div class="xnode">${ICON("smartphone")}<b>手机</b><small>终端</small></div>
       <div class="xlink"><i class="xpkt" data-pkt="req"></i><span class="xlink__label" data-reqlabel>密封请求 ${esc(sizeText(D.req))}</span></div>
       <div class="xnode xnode--dst">${ICON("cpu")}<b>HPIC 2.0</b><small>机密计算平台</small></div>
-      <div class="xbox xbox--vault"><i class="xdrop"><i class="xpkt" data-pkt="out"></i><i class="xpkt" data-pkt="back"></i></i><div class="xbox__head">${ICON("database")}<span>已加密存在 HPIS · 提问时不动</span><span class="xbox__io" data-io></span></div>${rows}</div>
+      <div class="xbox xbox--vault"><i class="xdrop"><i class="xpkt" data-pkt="out"></i><i class="xpkt" data-pkt="back"></i></i><div class="xbox__head">${ICON("database")}<span>${D.store ? `这次首次加密存入 HPIS · ${esc(sizeText(D.store))}` : "已加密存在 HPIS · 提问时不动"}</span><span class="xbox__io" data-io></span></div>${rows}</div>
     </div>
-    <div class="xflow__foot"><span class="xcount__label">传输上下文</span><b class="xcount" data-count>0 B</b><span class="xcap">数据已在 HPIS，只传请求和命中的密文</span><span class="xtime" data-time></span></div>
+    <div class="xflow__foot"><span class="xcount__label">传输上下文</span><b class="xcount" data-count>0 B</b><span class="xcap">${D.store ? "首次提问：数据加密存入 HPIS" : "数据已在 HPIS，只传请求和命中的密文"}</span><span class="xtime" data-time></span></div>
   </section>`;
 }
 // both totals on one linear scale, each with its time: HPIC 1.0 full width, HPIC 2.0 a sliver
 function xferScaleHtml(D) {
   const top = Math.max(1, D.plainUp, D.v2Total);
   const bar = (id, tag, n, ms) => `<div class="xbar xbar--${id}"><span class="xbar__tag">${tag}</span><span class="xbar__track"><i data-w="${((100 * n) / top).toFixed(4)}"></i></span><b>${esc(sizeText(n))}</b><em>${ms != null ? `用时 ${esc(secsText(ms))}` : ""}</em></div>`;
-  return `<div class="xscale" data-scale>${bar("plain", "HPIC 1.0", D.plainUp, D.plainMs)}${bar("v2", "HPIC 2.0", D.v2Total, D.v2Ms)}</div>`;
+  return `<div class="xscale" data-scale>${bar("plain", D.scen && solo() ? esc(D.scen) : "HPIC 1.0", D.plainUp, D.plainMs)}${bar("v2", "HPIC 2.0", D.v2Total, D.v2Ms)}</div>`;
 }
 function renderShow() {
   const D = (cshow.data = xferData());
@@ -2247,7 +2316,31 @@ async function loadBench() {
 }
 
 // ------------------------------------------------------------------ architecture
+// 方案架构 has a tab per generation: HPIC 1.0 (selected when the page loads), then HPIC 2.0. The pane head shows the
+// tab's title and description (both are in index.html; arch.css shows the one matching #arch-head's data-gen). The
+// tab stays as it is when renderArch runs again (the devices arrive).
+let archGen = "1";
 function renderArch() {
+  const tabs = $("#arch-tabs");
+  if (tabs) {
+    // assigned rather than added, so running renderArch again never stacks handlers
+    tabs.onclick = (e) => {
+      const b = e.target.closest("button[data-gen]");
+      if (!b || b.dataset.gen === archGen) return;
+      archGen = b.dataset.gen;
+      renderArch();
+      $("#arch").animate?.([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: "ease-out" });
+    };
+    for (const b of $$("button[data-gen]", tabs)) {
+      b.classList.toggle("active", b.dataset.gen === archGen);
+      b.setAttribute("aria-selected", b.dataset.gen === archGen);
+    }
+    $("#arch-head").dataset.gen = archGen;
+  }
+  if (archGen === "1") {
+    $("#arch").innerHTML = arch1Html();
+    return;
+  }
   $("#arch").innerHTML = `
   <div class="arch__diagram card">${archSvg()}</div>
   <div class="arch__side">
@@ -2257,6 +2350,97 @@ function renderArch() {
     <div class="tech card"><h4>${ICON("fingerprint")}匿名与最小暴露</h4><ul><li>每台设备一个匿名 AID，HPIS 无法把它们关联到同一人</li><li>HPIS 只见匿名标识 AID、令牌与密文</li><li>HPIC 凭匿名票据转发，仅解密本次命中的几条</li><li>数据密钥、索引密钥、向量密钥始终由终端掌控</li></ul></div>
   </div>
 `;
+}
+// HPIC 1.0's tab: its diagram and side cards, laid out like HPIC 2.0's so the two compare by flipping tabs
+function arch1Html() {
+  return `
+  <div class="arch__diagram card">${archSvg1()}</div>
+  <div class="arch__side">
+    <div class="tech card"><h4>${ICON("shield-check")}机密计算 TEE · 远程证明</h4><p>数据上传后只在 HPIC 1.0 的<b>机密计算环境 TEE</b> 内处理，并通过<b>远程证明</b>确认这一环境可信。</p></div>
+    <div class="tech card"><h4>${ICON("cloud-upload")}每次提问上传任务、上下文及全部本地数据</h4><p>提问的设备经端云链路，把<b>任务、上下文和全部本地数据</b>一起上传。HPIC 1.0 在 TEE 内现场解析数据、现算向量、现场检索，再由大模型推理作答。</p></div>
+    <div class="tech card"><h4>${ICON("refresh")}算完即弃，不留存</h4><p>回答后 HPIC 1.0 <b>不保存任何数据</b>，下次提问还要把全部数据重新上传一遍。</p></div>
+    <div class="tech card"><h4>${ICON("unlink")}单设备数据，设备之间不共享</h4><p>每次提问只有一台设备参与，<b>一台设备的数据只回答这台设备的提问</b>。手机、PC、车机、手表的数据彼此不共享。</p></div>
+  </div>
+`;
+}
+// HPIC 1.0 in the drawing language of HPIC 2.0 below: the confidential computing platform above, the devices below.
+// One device asks at a time (the phone here; each device asks on its own): every question carries the task, the
+// context and all of that device's local data into the TEE (①), which processes it on the spot (②), answers (③ ④)
+// and keeps nothing, so the next question uploads everything again (right).
+function archSvg1() {
+  const box1 = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="20" class="arch-box"/>`;
+  const chip = (x, y, w, text, kind = "") =>
+    `<g class="arch-chip${kind ? " arch-chip--" + kind : ""}"><rect x="${x}" y="${y}" width="${w}" height="34" rx="9"/><text x="${x + w / 2}" y="${y + 22}" text-anchor="middle" font-size="13.5">${text}</text></g>`;
+  const flow = (d, label, lx, ly, delay = 0) =>
+    `<path d="${d}" class="arch-flow" style="animation-delay:${delay}s" marker-end="url(#ah1)"/><text x="${lx}" y="${ly}" class="arch-label">${label}</text>`;
+  const step = (x1, x2, y) => `<path d="M${x1} ${y}H${x2}" class="arch-step" marker-end="url(#ah1)"/>`;
+  const devices = DEVICE_ORDER.map((id, i) => {
+    const d = deviceOf(id), K = kindOf(d.kind);
+    const n = d.kind === "mail" ? state.status?.mailbox?.emails : d.records;
+    return { ...d, i, K, n };
+  });
+  // the same tiles as HPIC 2.0's; the phone asks this time, the others ask on their own
+  const tiles = devices
+    .map((d) => {
+      const x = 68 + d.i * 126, y = 412, on = d.i === 0;
+      return `<g class="arch-dev a${d.i + 1} ${on ? "arch-dev--on" : "arch-dev--idle"}">
+      <rect x="${x}" y="${y}" width="116" height="92" rx="14" class="arch-dev__box"/>
+      <circle cx="${x + 25}" cy="${y + 26}" r="16" class="arch-dev__ring"/>
+      <use href="${SPRITE}#${d.icon}" x="${x + 16}" y="${y + 17}" width="18" height="18" class="arch-ic arch-dev__ic"/>
+      <text x="${x + 50}" y="${y + 31}" class="arch-dev__name">${esc(d.label)}</text>
+      <text x="${x + 13}" y="${y + 59}" class="arch-dev__data">${d.K.short}${d.n ? ` · ${wanText(d.n)}${d.K.unit}` : ""}</text>
+      <g class="arch-aid arch-aid--cn"><rect x="${x + 10}" y="${y + 66}" width="96" height="19" rx="9.5"/><text x="${x + 58}" y="${y + 79.5}" text-anchor="middle">${on ? "本次提问" : "单独提问"}</text></g>
+    </g>`;
+    })
+    .join("");
+  // every question, the same upload again
+  const rounds = [1, 2, 3]
+    .map((n, k) => `<text x="670" y="${442 + k * 50}" class="arch-sub">第 ${n} 次提问</text>${chip(746, 420 + k * 50, 204, "任务 + 上下文 + 全部本地数据", "load")}`)
+    .join("");
+  return `<svg viewBox="0 0 1000 644" xmlns="http://www.w3.org/2000/svg" font-family="HarmonyOS Sans SC, PingFang SC, Microsoft YaHei, sans-serif" role="img" aria-label="HPIC 1.0 架构：手机、PC、车机、手表各自单独提问；每次提问把任务、上下文和全部本地数据上传到机密计算环境，现场处理后作答，回答后不保存数据">
+  <defs>
+    <marker id="ah1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="arch-arrow"/></marker>
+  </defs>
+  <line x1="20" y1="300" x2="980" y2="300" class="arch-sep"/>
+  <text x="26" y="290" class="arch-side">云</text><text x="26" y="324" class="arch-side">端</text>
+
+  <!-- HPIC 1.0: one confidential computing environment, nothing stored -->
+  <rect x="34" y="12" width="952" height="254" rx="18" class="arch-frame"/>
+  <g class="arch-legend"><rect x="50" y="0" width="282" height="24" rx="12"/><text x="191" y="17.5" text-anchor="middle">HPIC 1.0 端侧直传机密计算平台</text></g>
+
+  <rect x="50" y="40" width="920" height="210" rx="20" class="arch-box"/>
+  <text x="70" y="74" class="arch-h">机密计算环境 TEE</text>
+  <text x="70" y="98" class="arch-sub">上传的数据只在 TEE 内现场处理</text>
+  ${chip(800, 52, 150, "远程证明", "key")}
+
+  <rect x="70" y="116" width="490" height="106" rx="14" class="arch-block"/>
+  <text x="88" y="145" class="arch-block__h">② 数据处理</text>
+  ${chip(88, 164, 130, "解析数据")}${step(222, 246, 181)}${chip(250, 164, 130, "现算向量")}${step(384, 408, 181)}${chip(412, 164, 130, "现场检索")}
+  ${step(562, 592, 169)}
+  <rect x="596" y="116" width="174" height="106" rx="14" class="arch-block arch-block--model"/>
+  <text x="683" y="163" text-anchor="middle" class="arch-block__h arch-block__h--model">③ 大模型推理</text>
+  <text x="683" y="189" text-anchor="middle" class="arch-sub">生成答案</text>
+  ${step(772, 802, 169)}
+  <rect x="806" y="116" width="144" height="106" rx="14" class="arch-block arch-block--gone"/>
+  <text x="878" y="163" text-anchor="middle" class="arch-block__h">算完即弃</text>
+  <text x="878" y="189" text-anchor="middle" class="arch-sub">不保存数据</text>
+
+  ${box1(50, 340, 530, 272)}
+  <text x="70" y="374" class="arch-h">用户设备</text>
+  <text x="70" y="398" class="arch-sub">每台设备单独提问 · 数据在各自设备上</text>
+  ${tiles}
+  ${chip(68, 518, 242, "端云链路直传 HPIC 1.0")}${chip(320, 518, 242, "每次提问上传全部本地数据", "load")}
+  ${chip(68, 562, 242, "只用本机数据回答本机提问")}${chip(320, 562, 242, "设备之间不共享")}
+
+  ${box1(650, 340, 320, 272)}
+  <text x="670" y="374" class="arch-h">每次提问都重新上传</text>
+  <text x="670" y="398" class="arch-sub">HPIC 1.0 不保存数据，下次提问还要重新上传</text>
+  ${rounds}
+  <text x="848" y="588" text-anchor="middle" class="arch-sub">⋯⋯</text>
+
+  ${flow("M112 340 L112 256", "↑ ① 每次提问上传：任务 + 上下文 + 全部本地数据", 154, 284, 0)}
+  ${flow("M140 256 L140 336", "↓ ④ 答案回到提问的设备", 154, 326, 0.6)}
+</svg>`;
 }
 // The solution at a glance: cloud above, the user's devices below. Each device uploads its own data
 // once, encrypted, under its own anonymous AID (①); a question then goes device → HPIC ⇄ HPIS → device.
@@ -2509,7 +2693,7 @@ function scenHtml() {
     const on = pick.includes(d);
     return `<button type="button" role="${one ? "radio" : "checkbox"}" aria-checked="${on}" class="sdev${on ? " on" : ""}${one ? " one" : ""}" data-dev="${esc(d)}">${ICON(deviceOf(d).icon)}${esc(deviceOf(d).label)}</button>`;
   }).join("");
-  return `<span class="scen"><span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span><span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
+  return `<span class="scen">${solo() ? "" : `<span class="scen__label">${ICON("cloud-upload")}HPIC 1.0</span>`}<span class="scen__opts" role="radiogroup" aria-label="HPIC 1.0 的场景">${opts}</span><span class="sdevs" role="${one ? "radiogroup" : "group"}" aria-label="${one ? "直传的设备" : "同步到手机的设备"}"><span class="sdevs__label">${one ? "直传设备" : "同步到手机"}</span>${devs}</span></span>`;
 }
 // a device just chosen for HPIC 1.0 (场景一: synced to the phone; 场景二: the one that uploads): its data moves in
 // both drawings, to the phone or HPIC 1.0 on the left, and on the right into HPIS, where HPIC 2.0 keeps it encrypted
@@ -2567,7 +2751,7 @@ function applyMulti() {
   $(".lane__id", P.el).innerHTML = `${esc(sc.label)}<em class="lane__issue">${esc(sc.issue)}</em>`;
   if (V?.el) $(".lane__id", V.el).textContent = MULTI.v2.ribbon;
   $("[data-desc]", P.el).textContent = direct
-    ? `${devNames(got)}只把自己的数据直接上传到 HPIC 1.0，手机和其他设备的数据这次用不上`
+    ? `${devNames(got)}只把自己的数据直接上传到${solo() ? "机密计算平台" : " HPIC 1.0"}，手机和其他设备的数据这次用不上`
     : "手表、PC、车机先把数据同步到手机，每次提问由手机全部上传到 HPIC 1.0";
   $('[data-stage="upload"] span', P.el).textContent = direct ? "直传数据" : "手机上传";
   const size = got.reduce((a, d) => a + (deviceOf(d).bytes || 0), 0);

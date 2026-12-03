@@ -315,13 +315,13 @@ class MultiTest(unittest.TestCase):
             self.assertEqual(multi["scenarios"][1]["default"], ["watch"])
             self.assertEqual([sc["label"] for sc in multi["scenarios"]], ["场景一 · 先同步到手机", "场景二 · 单设备直传"])
             self.assertEqual(multi["v2_label"], "场景三")
-            # the page on the first port (two_ports.sh): no 场景一, so 单设备直传 is 场景一 and HPIC 2.0 场景二
+            # the page on the first port (two_ports.sh): 单设备直传 only, named by itself, no 场景 numbers on either side
             saved = server.config.SCENARIOS
             server.config.SCENARIOS = ("direct",)
             try:
                 st2 = await (await client.get("/api/status")).json()
-                self.assertEqual([(sc["id"], sc["label"]) for sc in st2["multi"]["scenarios"]], [("direct", "场景一 · 单设备直传")])
-                self.assertEqual(st2["multi"]["v2_label"], "场景二")
+                self.assertEqual([(sc["id"], sc["label"]) for sc in st2["multi"]["scenarios"]], [("direct", "单设备直传")])
+                self.assertEqual(st2["multi"]["v2_label"], "")
                 self.assertEqual((server.multi_route("direct"), server.multi_route("phone"), server.multi_route(None)),
                                  ("direct", "direct", "direct"))
             finally:

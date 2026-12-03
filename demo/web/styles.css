@@ -1420,3 +1420,8 @@ body[data-mode="multi"] #device { display: none; }
 .answer__text .mdt { border-collapse: collapse; margin: .35rem 0; font-size: .86em; font-variant-numeric: tabular-nums; }
 .answer__text .mdt th, .answer__text .mdt td { padding: .22rem .5rem; border: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .answer__text .mdt th { font-weight: 700; background: color-mix(in srgb, var(--line) 60%, transparent); }
+
+/* 单端问答, the first question on its data (会议总结1, 德国出差1): HPIC 2.0's phone stores the data in HPIS over the top */
+.lane [data-link="store"] { display: none; }
+.lane.first [data-link="store"] { display: inline; }
+.flow .link--hstore { stroke-width: 2.2; stroke: color-mix(in srgb, var(--c) 45%, var(--track)); }

@@ -49,8 +49,8 @@ class Link:
 
 @dataclass
 class Network:
-    edge: Link = field(default_factory=lambda: Link(1e9, 30.0))  # 端云
-    cloud: Link = field(default_factory=lambda: Link(50e9, 0.5))  # 云云
+    edge: Link = field(default_factory=lambda: Link(200e6, 30.0))  # 端云 200 Mbps
+    cloud: Link = field(default_factory=lambda: Link(10e9, 0.5))  # 云云 10 Gbps
 
     def describe(self):
         return {
@@ -124,3 +124,7 @@ SCENARIOS = tuple(s for s in os.environ.get("HPIS_DEMO_SCENARIOS", "sync,direct"
 # both lanes ask with a neutral prompt (no answer format, nothing about devices a lane did not get) and the
 # page shows the answers as written (standard markdown layout, citations left as [n] text, no emphasis).
 NATURAL = tuple(s for s in os.environ.get("HPIS_DEMO_NATURAL", "").replace(" ", "").split(",") if s)
+# 单端问答: the preset questions the page offers, in this order (empty = every preset). 会议总结1 and 德国出差1 are
+# the first questions on their data: HPIC 2.0 stores that data in HPIS during the run (presets with first_upload);
+# 会议总结2 and 德国出差2 then find it there. Presets not listed still plan a question typed with their text.
+SINGLE = tuple(s for s in os.environ.get("HPIS_DEMO_SINGLE", "minutes3,minutes1,germany3,germany1").replace(" ", "").split(",") if s)

@@ -622,7 +622,24 @@ class Engine:
                     "aid": device.aid.hex()[:8],
                 }
             )
-        run.put({"lane": lane, "type": "stage", "stage": "request", "state": "start", "edge_up": len(body)})
+        stored = int(self.uploads[kind].plan.get("bytes") or 0) if lane == "v2" and extras.get("first") else 0
+        if stored:
+            # The first question on this data: the device encrypts it and stores it in HPIS (the same data HPIC 1.0
+            # uploads, at the same 端云 rate), then sends the sealed request. Later questions find it there.
+            run.put({"lane": lane, "type": "stage", "stage": "request", "state": "start", "edge_up": 0, "store": stored})
+            t0, sent, step = now(), 0, max(1, int(net.edge.bps / 8 * 0.2))  # progress about every 0.2 s
+            await asyncio.sleep(net.edge.rtt_ms / 2000)
+            while sent < stored:
+                if ctl.cancelled:
+                    raise asyncio.CancelledError()
+                n = min(step, stored - sent)
+                await asyncio.sleep(net.edge.wire_seconds(n))
+                sent += n
+                run.put({"lane": lane, "type": "store", "edge_up": sent, "bytes": stored})
+            run.put({"lane": lane, "type": "store", "edge_up": stored + len(body), "bytes": stored, "done": True,
+                     "request": len(body), "ms": round((now() - t0) * 1000)})
+        else:
+            run.put({"lane": lane, "type": "stage", "stage": "request", "state": "start", "edge_up": len(body)})
         await asyncio.sleep(net.edge.one_way_seconds(len(body)))
         await self._relay(
             run.put,
@@ -635,7 +652,7 @@ class Engine:
                 headers={"Content-Type": "application/msgpack"},
             ),
             net.edge,
-            len(body),
+            stored + len(body),
         )
 
     async def _relay(self, emit, run: Run, lane: str, request_cm, edge, edge_up: int):
@@ -835,9 +852,12 @@ class Engine:
         kind = plan["kind"]
         info = BY_KIND[kind]
         vision = await self.vision(model) if kind == "photo" else False
+        preset = next((p for p in self.presets if p.get("id") == plan.get("preset")), None) if plan.get("preset") else None
+        first = bool(preset and preset.get("first_upload"))
         out(
             {
                 "type": "plan",
+                "first": first,
                 "question": question,
                 "plan": plan,
                 "chips": planner.describe(plan),
@@ -858,7 +878,7 @@ class Engine:
         notice = planner.relax_notice(plan)
         if notice:
             out({"type": "notice", "lane": None, "text": notice, "relaxed": plan.get("relaxed") or []})
-        extras = {"vision": vision, "note": planner.model_note(plan)}
+        extras = {"vision": vision, "note": planner.model_note(plan), "first": first}
 
         if kind != "mail":
             lanes = tuple(lane for lane in lanes if lane != "v1")  # HPIS 1.0 covers the mailbox only

@@ -291,10 +291,26 @@ KIND_UNITS = {"photo": ("张照片", "照片"), "sport": ("条手表记录", "�
 _ITEM_TOKENS = 700  # cap per evidence item (photo captions and watch/car records are short)
 
 
-def system_prompt(kind: str, *, images: bool = False) -> str:
+# A photo question that asks for a piece of writing (德国出差1/2: 一篇小红书风格的文章, 一篇汪曾祺风格的散文):
+# the same evidence, a writer's brief instead of the Q&A rules.
+_WRITING = re.compile(r"文章|散文|游记|随笔|风格|写一篇|写成")
+PHOTO_WRITING_PROMPT = (
+    "你是个人相册写作助手。系统已在用户设备上解密并检索出与问题相关的几张照片，按编号作为证据提供给你，"
+    "每张附拍摄时间、地点和画面描述{images}。\n\n写作要求：\n"
+    "1. 按用户要求的文体和风格来写，素材只取自这些照片：时间、地点和画面内容照实写，不编造照片里没有的人物、对话和事件。\n"
+    "2. 写到某张照片的内容时，在那一句末尾标注照片编号，如“玛利亚广场的夜色[2]”；只引用给出的编号。\n"
+    "3. 先写一个标题（单独一行，加粗），再写正文；正文300字左右，不写推理过程，不另加说明。"
+)
+
+
+def writing(kind: str, question: str) -> bool:
+    return kind == "photo" and bool(_WRITING.search(question or ""))
+
+
+def system_prompt(kind: str, *, images: bool = False, question: str = "") -> str:
     if kind == "mail":
         return SYSTEM_PROMPT
-    text = KIND_PROMPTS[kind]
+    text = PHOTO_WRITING_PROMPT if writing(kind, question) else KIND_PROMPTS[kind]
     return text.replace("{images}", "；照片本身也一并给出，顺序与编号一致" if images else "")
 
 
@@ -334,7 +350,7 @@ def _build_kind_messages(question, evidence, kind, note, max_context_tokens):
     count, noun = KIND_UNITS[kind]
     images = [item.get("image") for item in evidence]
     has_images = kind == "photo" and any(isinstance(x, (bytes, bytearray)) and x for x in images)
-    system = system_prompt(kind, images=has_images)
+    system = system_prompt(kind, images=has_images, question=question)
     intro = f"证据（共{len(evidence)}{count}，按编号引用）：" if evidence else f"证据：无（本次检索没有找到相关{noun}）。"
     outro = f"问题：{question}"
     extra = _clean(note) if note else ""

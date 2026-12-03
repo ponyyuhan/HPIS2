@@ -1,0 +1,96 @@
+/* ============================================================ cover picture: from HPIC 1.0 to HPIC 2.0 */
+/* In place of the lock orb: HPIC 1.0 above HPIC 2.0, each a small drawing (the cloud on top, the device(s) below,
+   what one question sends in between) beside three lines, the two joined by the upgrade arrow; underneath, what the
+   move is worth. Both drawings share one geometry, so what changes sits right above its replacement. Sizes are in
+   em so the picture scales as one piece; colours are the lanes' (HPIC 1.0 orange, HPIC 2.0 teal) from the theme
+   tokens, so it follows dark and light. */
+
+.cover__visual.upg { justify-self: stretch; width: 100%; margin: 0; display: grid; justify-items: center; gap: .75em; font-size: clamp(13px, .73vw + 5px, 20px); container-type: inline-size; }
+.upg__pair, .upg__gain { width: min(100%, 40em); }
+.upg__pair { display: flex; flex-direction: column; }
+
+/* a card: the name across the top, the drawing on the left, the three lines on the right */
+.upg__card { --c: var(--plain); --lg: var(--grad-plain); --tint: var(--plain-tint); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-areas: "head head" "map pts"; column-gap: 1.3em; row-gap: .75em; min-width: 0; padding: .85em 1em .95em; border-radius: 1.1em; border: 1px solid color-mix(in srgb, var(--c) 32%, var(--line)); background: linear-gradient(180deg, var(--tint), transparent 6.5em), var(--card-bg); box-shadow: var(--shadow); }
+.upg__card--v2 { --c: var(--v2); --lg: var(--grad); --tint: var(--v2-tint); border-color: color-mix(in srgb, var(--c) 55%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 14%, transparent), 0 1.6em 3em -1.8em color-mix(in srgb, var(--c) 75%, transparent), var(--shadow); }
+.upg__head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; min-width: 0; }
+.upg__tag { padding: .14em .62em; border-radius: .5em; font: 800 .92em/1.3 var(--num); letter-spacing: .02em; color: var(--on-accent); background: var(--lg); box-shadow: 0 .45em 1em -.6em var(--c); white-space: nowrap; }
+.upg__name { font-size: .84em; font-weight: 760; line-height: 1.35; color: var(--text); }
+
+/* the drawing */
+.upg__map { --top: 2.8em; --len: 3.5em; --bot: 2.45em; --w: 42%; --x: calc(var(--w) / 2); grid-area: map; position: relative; height: calc(var(--top) + var(--len) + var(--bot)); }
+.upg__node { position: absolute; top: 0; width: var(--w); height: var(--top); display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; column-gap: .45em; padding: 0 .6em; border-radius: .75em; border: 1px solid color-mix(in srgb, var(--c) 50%, var(--line-2)); background: var(--answer-bg); box-shadow: 0 .6em 1.3em -1em var(--c); }
+.upg__node--l { left: 0; }
+.upg__node--r { right: 0; }
+.upg__node > .i { grid-row: 1 / 3; align-self: center; width: 1.3em; height: 1.3em; color: var(--c); }
+.upg__node b { font: 800 .82em/1.25 var(--num); color: var(--text); white-space: nowrap; }
+.upg__node small { font-size: .68em; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* HPIC 1.0 keeps nothing: an empty, dashed place where HPIC 2.0 has HPIS */
+.upg__node--none { grid-template-columns: minmax(0, 1fr); place-items: center; border: 1.5px dashed var(--line-2); background: none; box-shadow: none; }
+.upg__node--none small { font-size: .74em; font-weight: 700; }
+/* HPIC 2.0 searches HPIS on ciphertext: a two-way link between them */
+.upg__link { position: absolute; top: 0; left: var(--w); right: var(--w); height: var(--top); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; padding: 0 .2em; }
+.upg__link b { font-size: .66em; font-weight: 780; line-height: 1; color: var(--c); white-space: nowrap; }
+.upg__link i { position: relative; align-self: stretch; height: 2px; background: linear-gradient(90deg, transparent, var(--c) 30% 70%, transparent) -100% 0 / 50% 100% no-repeat, color-mix(in srgb, var(--c) 38%, var(--line-2)); animation: upg-search 3s linear infinite; }
+/* once the request reaches HPIC 2.0 (upg-pkt, same 3 s cycle), a glint goes over to HPIS and back */
+@keyframes upg-search { 0%, 62% { background-position: -100% 0, 0 0; } 78% { background-position: 200% 0, 0 0; } 80% { background-position: 200% 0, 0 0; } 96%, 100% { background-position: -100% 0, 0 0; } }
+.upg__link i::before, .upg__link i::after { content: ""; position: absolute; top: 50%; width: .34em; height: .34em; border: solid color-mix(in srgb, var(--c) 80%, var(--line-2)); border-width: 2px 2px 0 0; }
+.upg__link i::before { left: 0; transform: translateY(-50%) rotate(-135deg); }
+.upg__link i::after { right: 0; transform: translateY(-50%) rotate(45deg); }
+
+.upg__pipe, .upg__req, .upg__store, .upg__amt, .upg__once { position: absolute; top: var(--top); bottom: var(--bot); }
+/* HPIC 1.0: a thick pipe that keeps flowing, all the data again for every question */
+.upg__pipe { left: var(--x); width: 1.1em; margin-left: -.55em; background: repeating-linear-gradient(0deg, var(--c) 0 .5em, color-mix(in srgb, var(--c) 45%, transparent) .5em .75em, transparent .75em 1.05em) 0 0 / 100% 1.05em, color-mix(in srgb, var(--c) 16%, var(--track)); box-shadow: 0 0 1.1em -.3em var(--c); animation: upg-pipe 1.5s linear infinite; }
+@keyframes upg-pipe { to { background-position: 0 -1.05em; } }
+/* HPIC 2.0: a thin line and one small sealed request travelling up it */
+.upg__req { left: var(--x); width: 2px; margin-left: -1px; background: color-mix(in srgb, var(--c) 60%, var(--line-2)); }
+.upg__req i { position: absolute; left: 50%; bottom: 0; width: .6em; height: .6em; margin: 0 0 -.3em -.3em; border-radius: 50%; background: var(--c); box-shadow: 0 0 .8em var(--c); opacity: 0; animation: upg-pkt 3s cubic-bezier(.5, 0, .5, 1) infinite; }
+@keyframes upg-pkt { 0% { transform: none; opacity: 0; } 12% { opacity: 1; } 62% { transform: translateY(calc(-1 * var(--len))); opacity: 1; } 74%, 100% { transform: translateY(calc(-1 * var(--len))); opacity: 0; } }
+/* the data, stored once: a dashed line from the devices up to HPIS */
+.upg__store { left: calc(100% - var(--x)); width: 0; margin-left: -1px; border-left: 2px dashed color-mix(in srgb, var(--c) 65%, transparent); }
+.upg__amt, .upg__once { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+.upg__amt { left: calc(var(--x) + 1.05em); }
+.upg__amt b { font: 820 1.36em/1.1 var(--num); letter-spacing: -.01em; color: var(--c); }
+.upg__amt small, .upg__once small { margin-top: .25em; font-size: .68em; font-weight: 650; line-height: 1.2; color: var(--muted); }
+.upg__once { right: calc(var(--x) + .7em); align-items: flex-end; }
+.upg__once b { font-size: .76em; font-weight: 780; line-height: 1.2; color: var(--c); }
+/* the device(s): HPIC 1.0 one, HPIC 2.0 all four */
+.upg__tray { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bot); display: flex; align-items: center; justify-content: space-around; padding: 0 .3em; border-radius: .75em; border: 1px solid color-mix(in srgb, var(--c) 30%, var(--line)); background: color-mix(in srgb, var(--c) 7%, var(--well)); }
+.upg__tray--one { right: auto; width: var(--w); justify-content: center; }
+.upg__dev { display: inline-flex; align-items: center; gap: .25em; font-size: .74em; font-weight: 720; color: var(--ink-soft); white-space: nowrap; }
+.upg__dev .i { width: 1.4em; height: 1.4em; color: var(--c); }
+
+/* three lines per card, in the same order on both: upload, processing, devices */
+.upg__pts { grid-area: pts; align-self: center; margin: 0; padding: 0; list-style: none; display: grid; gap: .55em; }
+.upg__pts li { position: relative; padding-left: .95em; font-size: .86em; line-height: 1.45; color: var(--ink-soft); word-break: keep-all; text-wrap: balance; } /* a line breaks at its comma, not inside a word */
+.upg__pts li::before { content: ""; position: absolute; left: .1em; top: .56em; width: .38em; height: .38em; border-radius: 50%; background: var(--c); }
+
+/* the upgrade arrow: a pill over the seam between the two cards */
+.upg__step { position: relative; z-index: 2; align-self: center; display: inline-flex; align-items: center; gap: .3em; margin: -.5em 0; padding: .32em .9em .32em .6em; border-radius: 999px; font-size: .8em; font-weight: 800; letter-spacing: .16em; line-height: 1.2; color: var(--on-accent); background: linear-gradient(100deg, var(--plain), var(--v2) 75%); box-shadow: 0 .5em 1.2em -.45em color-mix(in srgb, var(--v2) 80%, transparent); white-space: nowrap; }
+.upg__step::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 0 color-mix(in srgb, var(--v2) 55%, transparent); animation: upg-ring 3.2s ease-out infinite; }
+.upg__step .i { width: 1.15em; height: 1.15em; rotate: 90deg; animation: upg-nudge 3.2s ease-in-out infinite; }
+@keyframes upg-nudge { 0%, 50%, 100% { transform: none; } 25% { transform: translateX(.18em); } }
+@keyframes upg-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--v2) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 .7em color-mix(in srgb, var(--v2) 0%, transparent); } }
+
+/* what the move is worth */
+.upg__gain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 1em; border: 1px solid color-mix(in srgb, var(--v2) 28%, var(--line)); background: linear-gradient(100deg, color-mix(in srgb, var(--v2) 10%, transparent), color-mix(in srgb, var(--v2b) 6%, transparent)), var(--card-bg); box-shadow: var(--shadow); }
+.upg__val { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: .45em; row-gap: .25em; min-width: 0; padding: .7em .9em .75em; }
+.upg__val + .upg__val { border-left: 1px solid var(--line); }
+.upg__val > .i { width: 1.3em; height: 1.3em; color: var(--v2); }
+.upg__val b { justify-self: start; font-size: 1.04em; font-weight: 820; line-height: 1.25; white-space: nowrap; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.upg__val span { grid-column: 1 / -1; font-size: .72em; line-height: 1.35; color: var(--muted); }
+
+/* narrow (phones): each drawing above its lines, the values one under another */
+@container (max-width: 430px) {
+  .upg__card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "pts"; }
+  .upg__pts { gap: .3em; }
+  .upg__gain { grid-template-columns: minmax(0, 1fr); }
+  .upg__val + .upg__val { border-left: 0; border-top: 1px solid var(--line); }
+}
+/* the cover in one column (styles.css hides the old picture there): the picture follows the text */
+@media (max-width: 1180px) {
+  .cover__visual.upg { display: grid; justify-items: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upg__pipe, .upg__req i, .upg__link i, .upg__step::after, .upg__step .i { animation: none !important; }
+  .upg__req i { opacity: 1; transform: translateY(calc(-.5 * var(--len))); }
+}

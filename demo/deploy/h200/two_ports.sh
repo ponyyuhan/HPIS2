@@ -2,11 +2,12 @@
 # Two demo pages from one checkout, each its own process (so a run on one never stops the other):
 #
 #   port 1  hpis2-demo        HPIS_DEMO_PORT (as installed, normally 8780; recording https 8781)
-#           多端协同 without 场景一 (先同步到手机): 单设备直传 is shown as 场景一 and HPIC 2.0 as 场景二,
-#           and in it both lanes' models answer on their own: a neutral prompt (no 「PC 邮件：…」
-#           format, nothing about devices a lane did not get), shown as written
+#           多端协同 without 先同步到手机: 单设备直传 next to HPIC 2.0, without 场景 numbers or 「HPIC 1.0」
+#           labels, and in it both lanes' models answer on their own: a neutral prompt (no 「PC 邮件：…」
+#           format, nothing about devices a lane did not get), shown as written.
+#           单端问答 offers 会议总结1/2 and 德国出差1/2 (config.SINGLE)
 #   port 2  hpis2-demo-full   HPIS_DEMO_FULL_PORT [8782]; recording https on the next port [8783]
-#           the full page as before (场景一、二、三), unchanged
+#           多端协同 with 场景一、二、三 and the 单端问答 questions as before
 #
 # Run after install_services.sh (it calls this at the end) or on its own after a `git pull`:
 #   ./two_ports.sh
@@ -44,6 +45,7 @@ printf '[Service]\nEnvironmentFile=%s\n' "$conf/demo-port1.env" > "$units/hpis2-
   echo "# Written by two_ports.sh: the full page on port $port2."
   echo "HPIS_DEMO_SCENARIOS=sync,direct"
   echo "HPIS_DEMO_NATURAL="
+  echo "HPIS_DEMO_SINGLE=minutes,checkup,card,trip,school,photo_germany,photo_korea,photo_seoul_night,photo_sakura,sport_month,sport_halfmarathon,sport_sleep,car_month,car_charging"
   echo "HPIS_DEMO_HTTPS_PORT=$https2"
   echo "HPIS_DEMO_RUNTIME=$runtime2"
 } > "$conf/demo-full.env"

@@ -1,5 +1,38 @@
 [
  {
+  "id": "minutes3",
+  "chip": "会议总结1",
+  "question": "总结我这三个月的会议记录",
+  "plan": {
+   "orgs": [],
+   "people": [],
+   "date_from": "2026-08-20",
+   "date_to": "2026-11-20",
+   "categories": [
+    "work",
+    "client"
+   ],
+   "semantic": "会议纪要 会议记录 会议决议 待办事项 项目进展"
+  },
+  "first_upload": true
+ },
+ {
+  "id": "minutes1",
+  "chip": "会议总结2",
+  "question": "总结我这一个月的会议记录",
+  "plan": {
+   "orgs": [],
+   "people": [],
+   "date_from": "2026-10-20",
+   "date_to": "2026-11-20",
+   "categories": [
+    "work",
+    "client"
+   ],
+   "semantic": "会议纪要 会议记录 会议决议 待办事项 项目进展"
+  }
+ },
+ {
   "id": "minutes",
   "chip": "会议总结",
   "question": "帮我找到过去三个月与瀚海物流讨论项目规划的会议纪要，总结最终确定的目标、交付时间和还没解决的问题。",

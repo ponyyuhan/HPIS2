@@ -238,9 +238,9 @@ HPIC1_OPTIONS = [
 # The two HPIC 1.0 scenarios of 多端协同 (HPIC 2.0 is the third): the page picks one and the devices.
 MULTI_SCENARIOS = [
     {"id": "sync", "name": "先同步到手机", "issue": "性能差", "route": "phone", "choose": "many",
-     "devices": ["watch", "pc", "car"], "default": ["watch", "pc", "car"]},
+     "devices": ["pc", "car", "watch"], "default": ["pc", "car", "watch"]},
     {"id": "direct", "name": "单设备直传", "issue": "准确性差", "route": "direct", "choose": "one",
-     "devices": ["watch", "pc", "car"], "default": ["watch"]},
+     "devices": ["pc", "car", "watch"], "default": ["watch"]},
 ]
 
 
@@ -251,12 +251,15 @@ def offered_scenarios() -> list[dict]:
     """The HPIC 1.0 scenarios this page offers (config.SCENARIOS, in their usual order; never none),
     numbered as the page shows them: 场景一, 场景二 …; HPIC 2.0 takes the next number (v2_label)."""
     picked = [s for s in MULTI_SCENARIOS if s["id"] in config.SCENARIOS] or MULTI_SCENARIOS[:1]
+    if len(picked) == 1:  # one scenario: no numbers, it goes by its name (单设备直传) next to HPIC 2.0
+        return [{**picked[0], "label": picked[0]["name"]}]
     return [{**s, "label": f"场景{_CN[i]} · {s['name']}"} for i, s in enumerate(picked)]
 
 
 def v2_label() -> str:
     """HPIC 2.0's scenario number on this page (场景三 with both HPIC 1.0 scenarios, 场景二 with one)."""
-    return f"场景{_CN[len(offered_scenarios())]}"
+    n = len(offered_scenarios())
+    return f"场景{_CN[n]}" if n > 1 else ""
 
 
 def multi_route(asked) -> str:
@@ -329,6 +332,9 @@ def preset_rows(state) -> list[dict]:
     presets = catalog.presets() if catalog is not None else [
         {**p, "kind": "mail", "device": "pc"} for p in (mailbox.presets if mailbox else [])
     ]
+    if config.SINGLE:
+        by_id = {p["id"]: p for p in presets}
+        presets = [by_id[i] for i in config.SINGLE if i in by_id] or presets
     return [
         {
             "id": p["id"],
@@ -337,6 +343,7 @@ def preset_rows(state) -> list[dict]:
             "gold": p.get("gold", {}),
             "kind": p.get("kind", "mail"),
             "device": p.get("device", "pc"),
+            "first": bool(p.get("first_upload")),  # HPIC 2.0 stores this data in HPIS during the run
             **({"scene": p["scene"]} if p.get("scene") else {}),  # the page's group when not the kind's own
         }
         for p in presets
