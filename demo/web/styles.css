@@ -1421,7 +1421,15 @@ body[data-mode="multi"] #device { display: none; }
 .answer__text .mdt th, .answer__text .mdt td { padding: .22rem .5rem; border: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .answer__text .mdt th { font-weight: 700; background: color-mix(in srgb, var(--line) 60%, transparent); }
 
-/* 单端问答, the first question on its data (会议总结1, 德国出差1): HPIC 2.0's phone stores the data in HPIS over the top */
-.lane [data-link="store"] { display: none; }
-.lane.first [data-link="store"] { display: inline; }
-.flow .link--hstore { stroke-width: 2.2; stroke: color-mix(in srgb, var(--c) 45%, var(--track)); }
+/* 单端问答, HPIC 2.0's triangle: the 手机 → HPIS line, quiet when the data is already in HPIS, lit while the first
+   question on it (会议总结1, 德国出差1) stores it */
+.flow .link--hstore { stroke-width: 2; stroke: color-mix(in srgb, var(--c) 22%, var(--track)); stroke-dasharray: 2 6; }
+.lane.first .flow .link--hstore { stroke: color-mix(in srgb, var(--c) 45%, var(--track)); stroke-dasharray: none; }
+.flow [data-link="store"] .llabel { font-size: 10.5px; }
+.lane.first .flow [data-link="store"] .llabel { fill: var(--ink-soft); }
+.flow .lbytes.store { fill: var(--v2); font-size: 12px; }
+.lane:not(.lane--multi) .flow .nlabel--w { font-size: 14px; }
+.lane:not(.lane--multi) .flow .nsub--w { font-size: 11.5px; }
+/* 单端问答: one stage for the upload and the data processing, its name never cut short */
+.rail li.wide { grid-column: span 2; }
+.rail li.wide span { white-space: normal; overflow: visible; text-overflow: clip; }

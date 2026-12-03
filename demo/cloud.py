@@ -151,6 +151,72 @@ def _stored_vectors(kind: str, rows: list[int]) -> np.ndarray:
     return np.asarray(stored[rows], dtype=np.float32) if rows else np.zeros((0, dim), np.float32)
 
 
+async def process(session: Session, flag, plan: dict, payload: dict, qvec_hex, kind: str, busy: dict | None = None):
+    """What HPIC 1.0 does with the data it received, before ranking: filter on the record fields, a lexical
+    shortlist, then vectors for the shortlist within ``config.CLOUD_EMBED_BUDGET_S`` (stopping early).
+
+    HPIC 2.0 runs the same steps on the first question on its data (demo.engine), when nothing of it is indexed
+    yet. Returns None when ``flag`` was cancelled."""
+    t0 = perf_counter()
+    # The records arrived in the clear inside the service, so it filters on exact fields and dates.
+    keep = [
+        i
+        for i, f in enumerate(session.fields)
+        if retrieval.matches(f, plan) and retrieval.in_window(session.dates[i], plan)
+    ]
+    filter_ms = (perf_counter() - t0) * 1000
+    # No index survives between questions: a lexical shortlist, then vectors for it only.
+    t1 = perf_counter()
+    query = " ".join(x for x in (plan.get("semantic"), payload.get("question")) if x)
+    order = retrieval.lexical_order([session.lex[i] for i in keep], query, config.cloud_shortlist(kind))
+    short = [keep[j] for j in order]
+    lex_ms = (perf_counter() - t1) * 1000
+    t2 = perf_counter()
+    budget = float(payload.get("embed_budget_s") or config.CLOUD_EMBED_BUDGET_S)
+    embedded, vecs, budget_hit = [], [], False
+    stored = os.environ.get("HPIS_DEMO_CLOUD_EMBED") == "stored"  # offline tests only
+    loop = asyncio.get_running_loop()
+    if stored:
+        encode = None
+        q = np.frombuffer(bytes.fromhex(qvec_hex), dtype=np.float32) if qvec_hex else np.zeros(512, np.float32)
+    else:
+        model = embedder()
+        fields = _text_fields(kind)
+        encode = model.encode_docs
+        q = np.asarray(
+            await loop.run_in_executor(_POOL, model.encode_query, plan.get("semantic") or payload["question"]),
+            dtype=np.float32,
+        )
+    slow = float(os.environ.get("HPIS_DEMO_CLOUD_SLOW_S") or 0)  # tests: a slower CPU per batch
+    deadline = perf_counter() + budget
+    if busy is not None:
+        busy["embedding"] += 1
+    try:
+        for start in range(0, len(short), EMBED_BATCH):
+            if flag.cancelled:
+                break
+            if embedded and perf_counter() >= deadline:
+                budget_hit = True  # stop early and rank what is embedded
+                break
+            chunk = short[start : start + EMBED_BATCH]
+            if stored:
+                vecs.append(_stored_vectors(kind, chunk))
+            else:
+                texts = [records.doc_text(kind, session.record(i), fields) for i in chunk]
+                vecs.append(await loop.run_in_executor(_POOL, encode, texts))
+            if slow:
+                await asyncio.sleep(slow)
+            embedded.extend(chunk)
+    finally:
+        if busy is not None:
+            busy["embedding"] -= 1
+    embed_ms = (perf_counter() - t2) * 1000
+    if flag.cancelled:
+        return None
+    return {"keep": keep, "short": short, "embedded": embedded, "vecs": vecs, "q": q, "budget": budget,
+            "budget_hit": budget_hit, "filter_ms": filter_ms, "lex_ms": lex_ms, "embed_ms": embed_ms}
+
+
 def make_cloud_app():
     sessions: dict[str, Session | MultiSession] = {}
     busy = {"asking": 0, "embedding": 0}
@@ -207,62 +273,15 @@ def make_cloud_app():
     async def retrieve(session: Session, flag, plan: dict, payload: dict, qvec_hex, vision: bool, kind: str):
         """The per-kind search on what was uploaded (single and multi-device questions alike).
 
-        Filter on the record fields, lexical shortlist, vectors for the shortlist within the budget,
-        exact Top-K.  Returns None when ``flag`` (the session the device may cancel) was cancelled."""
+        Filter on the record fields, lexical shortlist, vectors for the shortlist within the budget
+        (process()), exact Top-K.  Returns None when ``flag`` (the session the device may cancel) was cancelled."""
         t0 = perf_counter()
-        # The records arrived in the clear inside the service, so it filters on exact fields and dates.
-        keep = [
-            i
-            for i, f in enumerate(session.fields)
-            if retrieval.matches(f, plan) and retrieval.in_window(session.dates[i], plan)
-        ]
-        filter_ms = (perf_counter() - t0) * 1000
-        # No index survives between questions: a lexical shortlist, then vectors for it only.
-        t1 = perf_counter()
-        query = " ".join(x for x in (plan.get("semantic"), payload.get("question")) if x)
-        order = retrieval.lexical_order([session.lex[i] for i in keep], query, config.cloud_shortlist(kind))
-        short = [keep[j] for j in order]
-        lex_ms = (perf_counter() - t1) * 1000
-        t2 = perf_counter()
-        budget = float(payload.get("embed_budget_s") or config.CLOUD_EMBED_BUDGET_S)
-        embedded, vecs, budget_hit = [], [], False
-        stored = os.environ.get("HPIS_DEMO_CLOUD_EMBED") == "stored"  # offline tests only
-        loop = asyncio.get_running_loop()
-        if stored:
-            encode = None
-            q = np.frombuffer(bytes.fromhex(qvec_hex), dtype=np.float32)
-        else:
-            model = embedder()
-            fields = _text_fields(kind)
-            encode = model.encode_docs
-            q = np.asarray(
-                await loop.run_in_executor(_POOL, model.encode_query, plan.get("semantic") or payload["question"]),
-                dtype=np.float32,
-            )
-        slow = float(os.environ.get("HPIS_DEMO_CLOUD_SLOW_S") or 0)  # tests: a slower CPU per batch
-        deadline = perf_counter() + budget
-        busy["embedding"] += 1
-        try:
-            for start in range(0, len(short), EMBED_BATCH):
-                if flag.cancelled:
-                    break
-                if embedded and perf_counter() >= deadline:
-                    budget_hit = True  # stop early and rank what is embedded
-                    break
-                chunk = short[start : start + EMBED_BATCH]
-                if stored:
-                    vecs.append(_stored_vectors(kind, chunk))
-                else:
-                    texts = [records.doc_text(kind, session.record(i), fields) for i in chunk]
-                    vecs.append(await loop.run_in_executor(_POOL, encode, texts))
-                if slow:
-                    await asyncio.sleep(slow)
-                embedded.extend(chunk)
-        finally:
-            busy["embedding"] -= 1
-        embed_ms = (perf_counter() - t2) * 1000
-        if flag.cancelled:
+        done = await process(session, flag, plan, payload, qvec_hex, kind, busy)
+        if done is None:
             return None
+        keep, short, embedded, vecs, q = done["keep"], done["short"], done["embedded"], done["vecs"], done["q"]
+        budget, budget_hit = done["budget"], done["budget_hit"]
+        filter_ms, lex_ms, embed_ms = done["filter_ms"], done["lex_ms"], done["embed_ms"]
         matrix = np.concatenate(vecs) if vecs else np.zeros((0, q.size), np.float32)
         ids = np.asarray([int(json.loads(session.raw[i])["id"]) for i in embedded], dtype=np.int64)
         top = retrieval.top_k(ids, np.asarray(matrix, dtype=np.float32), q, config.RETRIEVE_K)

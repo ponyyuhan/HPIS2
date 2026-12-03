@@ -146,6 +146,9 @@ class Engine:
                 self.tenants[(key, tenant)] = device
             self.devices[key] = self.tenants[(key, "default")]
         Embedder.get()  # load the on-device embedding model once
+        from . import cloud as hpic1
+
+        hpic1._EMBEDDER = Embedder.get()  # HPIC 2.0's first processing (lane_hpis) runs here with the same model
         loop = asyncio.get_running_loop()
         for kind in self.catalog.kinds:  # the device-side field index used for planning
             await loop.run_in_executor(None, self.catalog.index, kind)
@@ -625,19 +628,45 @@ class Engine:
         stored = int(self.uploads[kind].plan.get("bytes") or 0) if lane == "v2" and extras.get("first") else 0
         if stored:
             # The first question on this data: the device encrypts it and stores it in HPIS (the same data HPIC 1.0
-            # uploads, at the same 端云 rate), then sends the sealed request. Later questions find it there.
+            # uploads, at the same 端云 rate), and nothing of it is indexed yet, so HPIC 2.0 processes it the way HPIC 1.0
+            # does, with the same code (cloud.Session parses each batch, cloud.process filters, shortlists and computes
+            # vectors within the same budget), before the sealed request. Later questions find it stored and indexed.
+            from . import cloud as hpic1
+
             run.put({"lane": lane, "type": "stage", "stage": "request", "state": "start", "edge_up": 0, "store": stored})
+            fresh, batches = hpic1.Session(kind), self.uploads[kind]
+
+            def parse():  # each batch parsed as it arrives, as HPIC 1.0 does
+                for i in range(len(batches)):
+                    if ctl.cancelled:
+                        return
+                    fresh.add(batches.load(i))
+
+            loop = asyncio.get_running_loop()
+            parsing = loop.run_in_executor(None, parse)
             t0, sent, step = now(), 0, max(1, int(net.edge.bps / 8 * 0.2))  # progress about every 0.2 s
-            await asyncio.sleep(net.edge.rtt_ms / 2000)
-            while sent < stored:
-                if ctl.cancelled:
-                    raise asyncio.CancelledError()
-                n = min(step, stored - sent)
-                await asyncio.sleep(net.edge.wire_seconds(n))
-                sent += n
-                run.put({"lane": lane, "type": "store", "edge_up": sent, "bytes": stored})
+            try:
+                await asyncio.sleep(net.edge.rtt_ms / 2000)
+                while sent < stored:
+                    if ctl.cancelled:
+                        raise asyncio.CancelledError()
+                    n = min(step, stored - sent)
+                    await asyncio.sleep(net.edge.wire_seconds(n))
+                    sent += n
+                    run.put({"lane": lane, "type": "store", "edge_up": sent, "bytes": stored})
+            finally:
+                await parsing
             run.put({"lane": lane, "type": "store", "edge_up": stored + len(body), "bytes": stored, "done": True,
                      "request": len(body), "ms": round((now() - t0) * 1000)})
+            run.put({"lane": lane, "type": "process", "state": "start", "records": len(fresh.fields)})
+            t1 = now()
+            done = await hpic1.process(fresh, ctl, plan, {"question": question}, None, kind)
+            fresh.release()
+            if done is None:
+                raise asyncio.CancelledError()
+            run.put({"lane": lane, "type": "process", "state": "end", "ms": round((now() - t1) * 1000),
+                     "candidates": len(done["keep"]), "shortlist": len(done["short"]), "embedded": len(done["embedded"]),
+                     "budget_hit": done["budget_hit"]})
         else:
             run.put({"lane": lane, "type": "stage", "stage": "request", "state": "start", "edge_up": len(body)})
         await asyncio.sleep(net.edge.one_way_seconds(len(body)))
