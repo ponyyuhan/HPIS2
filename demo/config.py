@@ -106,10 +106,17 @@ def _seconds(name: str, default: float) -> float:
 RUN_LIMIT_S = _seconds("HPIS_DEMO_RUN_LIMIT_S", 90.0)  # a whole run, click to end
 FIRST_TOKEN_S = _seconds("HPIS_DEMO_FIRST_TOKEN_S", 25.0)  # model: first visible token
 ANSWER_LIMIT_S = _seconds("HPIS_DEMO_ANSWER_LIMIT_S", 60.0)  # model: whole answer
-CLOUD_EMBED_BUDGET_S = _seconds("HPIS_DEMO_CLOUD_EMBED_BUDGET_S", 6.0)  # plain cloud, on-the-fly vectors
+# HPIC 1.0's on-the-fly vectors (and HPIC 2.0's first processing of new data): long enough that the whole shortlist
+# gets its vectors even when both lanes compute at once on a busy server, so both rank the same candidates
+CLOUD_EMBED_BUDGET_S = _seconds("HPIS_DEMO_CLOUD_EMBED_BUDGET_S", 20.0)
 CLOUD_SHORTLIST = 100  # plain cloud: lexical shortlist before the on-the-fly vectors (emails)
 CLOUD_SHORTLIST_SHORT_RECORDS = 400  # the same for photo captions and watch/car records
 VERIFY_LIMIT_S = _seconds("HPIS_DEMO_VERIFY_LIMIT_S", 6.0)  # the paired plain/cipher re-check
+# The model answers greedily: the same evidence gives both lanes the same answer, so only cost and coverage differ
+try:
+    ANSWER_TEMPERATURE = max(0.0, float(os.environ.get("HPIS_DEMO_TEMPERATURE", "0")))
+except ValueError:
+    ANSWER_TEMPERATURE = 0.0
 
 DEFAULT_MODEL = os.environ.get("HPIS_DEMO_MODEL", "qwen")
 WEB_PORT = int(os.environ.get("HPIS_DEMO_PORT", "8780"))

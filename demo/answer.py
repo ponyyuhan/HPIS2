@@ -177,6 +177,7 @@ async def generate(
             model,
             messages,
             max_tokens=max_tokens,
+            temperature=config.ANSWER_TEMPERATURE,
             session=_session(),
             extra_body=_extra_body(model),
             timeout=total_limit + 5,
