@@ -160,7 +160,7 @@ const LANES = {
     nodes: [["dev", 120, "smartphone", "手机", "掌控密钥", { y: 26, wide: 170 }], ["hpic", 470, "cpu", "HPIC", "机密计算平台", { y: 26, wide: 200 }],
       ["hpis", 470, "database", "HPIS", "安全存储平台", { y: 100, wide: 200 }]],
     links: [["edge", "dev", "hpic", "推理请求 + 目标索引密文", { from: [205, 26], to: [370, 26], lpos: [288, 18], vpos: [288, 42] }],
-      ["cloudl", "hpic", "hpis", "部分数据密文", { from: [470, 46], to: [470, 80], lpos: [420, 60], vpos: [420, 75] }],
+      ["cloudl", "hpic", "hpis", "部分数据密文", { from: [470, 46], to: [470, 80], lpos: [405, 60], vpos: [405, 75] }],
       ["store", "dev", "hpis", STORED, { from: [205, 40], to: [370, 94], onPath: true, cls: "hstore" }]],
   },
 };
@@ -408,12 +408,16 @@ class Flow {
     l.base.classList.toggle("hot", on);
     l.dash.classList.toggle("on", on);
   }
-  send(id, { reverse = false, kind = "", r = 3.4, dur = 650 } = {}) {
+  send(id, { reverse = false, kind = "", rows = 0, r = 3.4, dur = 650 } = {}) {
     const l = this.links[id];
     if (!l) return;
     const [x0, y0] = reverse ? [l.x2, l.y2] : [l.x1, l.y1];
     const tail = [0.78, 0.56].map((k) => this.el("circle", { r: r * k, class: `packet tail ${kind}`, cx: x0, cy: y0, opacity: 0 }));
-    const c = this.el("circle", { r, class: `packet ${kind}`, cx: x0, cy: y0 });
+    // One sealed record marker represents a nonempty reply. The link or comparison panel gives the row count.
+    const c = rows > 0
+      ? this.el("use", { href: `${SPRITE}#sealed-record`, x: -9, y: -6, width: 18, height: 12, class: "packet-record" })
+      : this.el("circle", { r, class: `packet ${kind}` });
+    c.setAttribute("transform", `translate(${x0} ${y0})`);
     this.packets.push({ c, tail, l, reverse, t0: performance.now(), dur });
   }
   stream(id, on, opts = {}) {
@@ -494,8 +498,7 @@ class Flow {
       if (t >= 1) { p.c.remove(); p.tail.forEach((x) => x.remove()); return false; }
       const fade = t > 0.85 ? (1 - t) / 0.15 : 1;
       const [x, y] = at(p, t);
-      p.c.setAttribute("cx", x);
-      p.c.setAttribute("cy", y);
+      p.c.setAttribute("transform", `translate(${x} ${y})`);
       p.c.setAttribute("opacity", fade);
       p.tail.forEach((c, i) => {
         const [tx, ty] = at(p, Math.max(0, t - 0.06 * (i + 1)));
@@ -513,7 +516,12 @@ class Flow {
 })(performance.now());
 
 // ------------------------------------------------------------------ lanes
-const IDLE = `<div class="ph ph--idle"><i></i><b>等待提问</b><span>点击「开始对比」，两条路径会同时检索并作答</span></div>`;
+function retrievalPlaceholder(id, running = false) {
+  const art = id === "plain" ? "retrieval-archive" : "retrieval-index";
+  const title = running ? "检索中" : "等待提问";
+  const detail = running ? "找到证据后，模型开始作答" : "点击「开始对比」，两条路径会同时检索并作答";
+  return `<div class="ph ph--idle${running ? " ph--run" : ""}"><span class="retrieval-art" aria-hidden="true"><svg viewBox="0 0 144 64"><use href="${SPRITE}#${art}"/></svg></span><b>${title}</b><span>${detail}</span></div>`;
+}
 function buildLanes() {
   const host = $("#lanes");
   for (const L of Object.values(state.lanes)) L.flow.destroy();
@@ -542,9 +550,9 @@ function buildLanes() {
       <ol class="rail">${cfg.stages.map(([k, l], i) => `<li data-stage="${k}"${!multi && i === 0 ? ' class="wide"' : ""}><span>${l}</span><b>—</b></li>`).join("")}<li class="rail__total" data-total><span>完整回答</span><b>—</b></li></ol>
       ${metrics.length ? `<div class="metrics">${metrics.map(([k, ic, l, c]) => `<div class="metric ${c}" data-mbox="${k}"><label>${ICON(ic)}${l}</label><output data-m="${k}">—</output></div>`).join("")}</div>` : ""}
       <div class="answer">
-        <div class="answer__head"><span>${ICON("brain")} <b data-model></b> 的回答<em class="answer__mode" data-mode></em></span><span class="answer__q" data-quality></span><span data-evcount></span></div>
+        <div class="answer__head"><span>${ICON("brain")} <b data-model></b> 的回答<em class="answer__mode" data-mode></em></span><span class="answer__q" data-quality></span></div>
         <div class="answer__notice" data-notice hidden></div>
-        <div class="answer__text" data-answer>${IDLE}</div>
+        <div class="answer__text" data-answer>${retrievalPlaceholder(id)}</div>
         <div class="evlist" data-evlist></div>
       </div>`;
     host.appendChild(el);
@@ -716,11 +724,10 @@ function resetLanes() {
     }
     for (const o of $$("output", L.el)) { o.textContent = "—"; o.dataset.v = 0; o.parentElement.classList.remove("full", "low"); }
     L.searched = 0;
-    $("[data-answer]", L.el).innerHTML = IDLE;
+    $("[data-answer]", L.el).innerHTML = retrievalPlaceholder(L.id);
     $("[data-evlist]", L.el).innerHTML = "";
     $("[data-evlist]", L.el).className = "evlist";
     $("[data-quality]", L.el).innerHTML = "";
-    $("[data-evcount]", L.el).textContent = "";
     $("[data-mode]", L.el).textContent = "";
     const note = $("[data-notice]", L.el);
     note.hidden = true;
@@ -788,17 +795,13 @@ function renderEvidence(id) {
   if (L.multi) {
     const host = $("[data-evlist]", L.el);
     host.className = "evlist evlist--multi";
-    const n = new Set(L.evidence.map(evDevice)).size;
-    $("[data-evcount]", L.el).textContent = L.evidence.length ? `取证 ${L.evidence.length} 条 · ${n} 台设备` : "";
     host.innerHTML = L.evidence
       .map((e, i) => { const d = deviceOf(evDevice(e)); return `<button class="ev ev--dev" data-i="${i}" title="${esc(d.label)} · ${esc(e.subject || e.title)}"><b>${e.n ?? i + 1}</b>${ICON(d.icon)}<span>${esc(e.subject || e.title || "")}</span></button>`; })
       .join("");
     return;
   }
   const kind = L.evidence.find((e) => e.kind)?.kind || L.kind || "mail";
-  const K = kindOf(kind);
   const host = $("[data-evlist]", L.el);
-  $("[data-evcount]", L.el).textContent = L.evidence.length ? `取证 ${L.evidence.length} ${K.unit}` : "";
   if (kind === "photo") {
     host.className = "evlist evlist--photos";
     host.innerHTML = L.evidence
@@ -880,7 +883,7 @@ async function run() {
   for (const id of lanes) {
     pill(id, "运行中", "run");
     lane(id).el.classList.add("running");
-    $("[data-answer]", lane(id).el).innerHTML = `<div class="ph ph--idle ph--run"><i></i><b>检索中</b><span>找到证据后，模型开始作答</span></div>`;
+    $("[data-answer]", lane(id).el).innerHTML = retrievalPlaceholder(id, true);
   }
   $("#device-chips").innerHTML = "";
   const body = JSON.stringify(multi
@@ -1103,10 +1106,10 @@ function handle(ev, question) {
         f.node("dev", "active", L.multi ? "发出密封请求" : undefined, "hot");
         if (L.multi) { // 密封请求: one small request, shown long enough to see
           f.glow("edge", 1000);
-          f.burst("edge", 3, { kind: "cipher", r: 4, every: 150, dur: 620 });
+          f.burst("edge", 3, { kind: "request", r: 4, every: 150, dur: 620 });
         } else {
           f.hot("edge", true);
-          f.send("edge", { kind: "cipher", r: 4 });
+          f.send("edge", { kind: "request", r: 4 });
         }
         metric(id, "edge", ev.edge_up, "bytes");
         f.linkValue("edge", bytesText(ev.edge_up), "small");
@@ -1139,7 +1142,7 @@ function handle(ev, question) {
       f.node("hpis", "active", "已存入 · 只有密文");
       f.node("dev", "active", "发出密封请求", "hot");
       f.hot("edge", true);
-      f.send("edge", { kind: "cipher", r: 4 });
+      f.send("edge", { kind: "request", r: 4 });
       f.linkValue("edge", bytesText(ev.request), "small");
       break;
     }
@@ -1170,7 +1173,7 @@ function handle(ev, question) {
       if (L.multi) { // 密态检索: HPIC 2.0 hands the per-device searches to HPIS (the request link fades on its own)
         L.flow.node("hpis", "active", "SSE 筛选 + 密态向量");
         L.flow.glow("cloudl", 1200);
-        L.flow.burst("cloudl", 2, { kind: "cipher", r: 3.5, every: 160, dur: 480 });
+        L.flow.burst("cloudl", 2, { kind: "request", r: 3.5, every: 160, dur: 480 });
         break;
       }
       L.flow.hot("edge", false);
@@ -1180,7 +1183,7 @@ function handle(ev, question) {
         L.flow.stream("cloudl", true, { reverse: true, kind: "cipher", every: 38, dur: 520 });
       } else {
         L.flow.node("hpis", "active", "SSE 筛选 + 密态向量");
-        L.flow.send("cloudl", { kind: "cipher", r: 3.5, dur: 420 });
+        L.flow.send("cloudl", { kind: "request", r: 3.5, dur: 420 });
       }
       break;
     }
@@ -1193,7 +1196,7 @@ function handle(ev, question) {
       metric(id, "cloud", cloud, "bytes");
       L.flow.linkValue("cloudl", `${bytesText(cloud)} · ${intText(ev.rows)} ${unit}`, id === "v1" ? "big" : "small");
       if (id === "v2") {
-        L.flow.send("cloudl", { reverse: true, kind: "cipher", r: 3.5, dur: 420 });
+        L.flow.send("cloudl", { reverse: true, kind: "cipher", rows: ev.rows, dur: 550 });
         L.flow.node("hpis", "active", `命中 ${intText(ev.vector_rows)} → 取 ${ev.rows} ${unit}`, "hot");
       } else {
         L.flow.node("hpis", "active", `搬出 ${intText(ev.rows)} ${unit}密文`, "bad");
@@ -1250,7 +1253,7 @@ function handle(ev, question) {
       // devices keep their fixed status; the count of devices searched shows on HPIS, the hits on the board
       if (id === "v2") {
         L.flow.glow("cloudl", 1200);
-        L.flow.send("cloudl", { reverse: true, kind: "cipher", r: 3.2, dur: 480 });
+        L.flow.send("cloudl", { reverse: true, kind: "cipher", rows: ev.rows, dur: 550 });
         L.searched = (L.searched || 0) + 1;
         L.flow.node("hpis", "active", `密态检索 ${L.searched}/${(state.run?.devices || []).length || L.searched} 台`, "hot");
       } else {
@@ -3085,7 +3088,14 @@ function init() {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     if (e.key === "Escape") { closeDrawer(); hideCover(); }
     if (/^[0-9]$/.test(e.key)) selectPreset(e.key === "0" ? 9 : Number(e.key) - 1);
-    if (e.key === "Enter") { if (coverOn()) hideCover("race"); else run(); }
+    if (e.key === "Enter") {
+      if (coverOn()) {
+        e.preventDefault();
+        $("#enter").click();
+      } else {
+        run();
+      }
+    }
     if (e.key === "f") document.documentElement.requestFullscreen?.();
   });
   poll();
