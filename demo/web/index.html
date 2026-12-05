@@ -8,9 +8,9 @@
 <script>/* theme before first paint: ?theme=light|dark, else the last choice, else dark */
 try { var t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("hpis-theme"); document.documentElement.dataset.theme = t === "light" ? "light" : "dark"; } catch (e) {}
 </script>
-<link rel="stylesheet" href="/styles.css?v=58">
-<link rel="stylesheet" href="/cover.css?v=58">
-<link rel="stylesheet" href="/arch.css?v=58">
+<link rel="stylesheet" href="/styles.css?v=59">
+<link rel="stylesheet" href="/cover.css?v=59">
+<link rel="stylesheet" href="/arch.css?v=59">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -23,60 +23,59 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
     <h1 class="cover__title"><span class="ln">让云端大模型</span><span class="ln"><span class="grad">读懂</span>你的私有数据</span><span class="ln">却<span class="grad grad--alt">看不见</span>它</span></h1>
     <p class="cover__sub">手机、PC、车机、手表的数据加密后<b>多端共享</b>，云端看不到内容，也不知道是谁的，做到<b>数据可用不可见</b>。</p>
     <div class="cover__stats">
-      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=58#layers"/></svg>多端互通</b><span>邮件、照片、运动、出行，一个平台都能问</span></div>
-      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=58#key"/></svg>密钥在手</b><span>密钥由你的设备掌控，云端存的只是密文</span></div>
-      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=58#zap"/></svg>毫秒级检索</b><span>直接在密文上检索，只取回需要的几条</span></div>
+      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=59#layers"/></svg>多端互通</b><span>邮件、照片、运动、出行，一个平台都能问</span></div>
+      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=59#key"/></svg>密钥在手</b><span>密钥由你的设备掌控，云端存的只是密文</span></div>
+      <div class="promo"><b><svg class="i"><use href="/assets/icons.svg?v=59#zap"/></svg>毫秒级检索</b><span>直接在密文上检索，只取回需要的几条</span></div>
     </div>
-    <button class="btn btn--primary btn--xl" id="enter">进入业务演示 <svg class="i"><use href="/assets/icons.svg?v=58#arrow-right"/></svg></button>
+    <button class="btn btn--primary btn--xl" id="enter">进入业务演示 <svg class="i"><use href="/assets/icons.svg?v=59#arrow-right"/></svg></button>
   </div>
   <div class="cover__side">
-    <!-- the move from HPIC 1.0 to HPIC 2.0: each platform as a small drawing and three lines, then what it is worth -->
-    <figure class="cover__visual upg" aria-label="从 HPIC 1.0 升级到 HPIC 2.0">
-      <div class="upg__pair">
-        <div class="upg__card upg__card--v1">
-          <div class="upg__head"><span class="upg__tag">HPIC 1.0</span><span class="upg__name">端侧直传机密计算平台</span></div>
-          <div class="upg__map" aria-hidden="true">
-            <span class="upg__node upg__node--l"><svg class="i"><use href="/assets/icons.svg?v=58#cpu"/></svg><b>HPIC 1.0</b><small>机密计算平台</small></span>
-            <span class="upg__node upg__node--r upg__node--none"><small>答完不留存</small></span>
-            <span class="upg__pipe"></span>
-            <span class="upg__amt"><b>275 MB</b><small>每次提问</small></span>
-            <span class="upg__tray upg__tray--one"><span class="upg__dev"><svg class="i"><use href="/assets/icons.svg?v=58#smartphone"/></svg>本设备</span></span>
+    <!-- HPIC 1.0 → HPIC 2.0 in the layout of the team's slide 「云助端：从「只算不存」到「能算能存」」 -->
+    <figure class="cover__visual hp" aria-label="HPIC 1.0 升级到 HPIC 2.0：从只算不存到能算能存">
+      <header class="hp__head">
+        <span class="hp__badge">HPIC 升级 2.0</span>
+        <h2 class="hp__title">云助端：从「只算不存」到「能算能存」</h2>
+        <p class="hp__sub"><u>端云等同</u><i>·</i><u>数据匿名</u><i>·</i><u>密态存储</u><i>·</i><u>更懂你的大模型体验</u></p>
+      </header>
+      <section class="hp__band hp__band--v1">
+        <div class="hp__main">
+          <div class="hp__line"><span class="hp__tag">HPIC 1.0</span><b>云助端：只算不存，无记忆</b><span class="hp__stamp">只算不存</span></div>
+          <div class="hp__map" aria-hidden="true">
+            <div class="hp__box"><span class="hp__name"><svg class="i"><use href="/assets/icons.svg?v=59#cloud"/></svg>云端</span><span class="hp__chip">机密计算平台</span></div>
+            <div class="hp__wire"><span>只算不存</span><span>即算即返</span><span>记忆不留</span><span>体验受限</span></div>
+            <div class="hp__box"><span class="hp__name"><svg class="i"><use href="/assets/icons.svg?v=59#smartphone"/></svg>本设备</span><small>数据持有者</small></div>
           </div>
-          <ul class="upg__pts">
-            <li>每次提问上传全部数据</li>
-            <li>在 TEE 内处理，模型作答</li>
-            <li>只能用本设备的数据</li>
+        </div>
+        <div class="hp__notes">
+          <h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><path d="M9 9h.01M15 9h.01"/></svg>局限：无记忆 · 上下文不连续 · 智能体验受限</h3>
+          <ul>
+            <li>数据不留云端，计算即清除</li>
+            <li>多次提问，无法关联上下文</li>
+            <li>无长期记忆，难以实现连续对话与个性化服务</li>
           </ul>
         </div>
-        <div class="upg__step" aria-hidden="true"><svg class="i"><use href="/assets/icons.svg?v=58#arrow-right"/></svg>升级</div>
-        <div class="upg__card upg__card--v2">
-          <div class="upg__head"><span class="upg__tag">HPIC 2.0</span><span class="upg__name">端侧+<wbr>机密计算平台+<wbr>安全存储平台</span></div>
-          <div class="upg__map" aria-hidden="true">
-            <span class="upg__node upg__node--l"><svg class="i"><use href="/assets/icons.svg?v=58#cpu"/></svg><b>HPIC 2.0</b><small>机密计算平台</small></span>
-            <span class="upg__link"><b>密文检索</b><i></i></span>
-            <span class="upg__node upg__node--r"><svg class="i"><use href="/assets/icons.svg?v=58#database"/></svg><b>HPIS</b><small>安全存储平台</small></span>
-            <span class="upg__req"><i></i></span>
-            <span class="upg__store"></span>
-            <span class="upg__once"><b>加密存入</b><small>只需一次</small></span>
-            <span class="upg__tray">
-              <span class="upg__dev"><svg class="i"><use href="/assets/icons.svg?v=58#smartphone"/></svg>手机</span>
-              <span class="upg__dev"><svg class="i"><use href="/assets/icons.svg?v=58#laptop"/></svg>PC</span>
-              <span class="upg__dev"><svg class="i"><use href="/assets/icons.svg?v=58#car"/></svg>车机</span>
-              <span class="upg__dev"><svg class="i"><use href="/assets/icons.svg?v=58#watch"/></svg>手表</span>
-            </span>
+      </section>
+      <div class="hp__up" aria-hidden="true"><i></i><span>升级到 HPIC 2.0</span></div>
+      <section class="hp__band hp__band--v2">
+        <div class="hp__main">
+          <div class="hp__line"><span class="hp__tag">HPIC 2.0</span><b>云助端：能算能存，更智能</b><span class="hp__stamp">能算能存</span></div>
+          <div class="hp__map" aria-hidden="true">
+            <div class="hp__box"><span class="hp__name"><svg class="i"><use href="/assets/icons.svg?v=59#cloud"/></svg>云端</span><span class="hp__chip">机密计算平台</span><i class="hp__join"></i><span class="hp__chip">安全存储平台</span></div>
+            <div class="hp__wire"><span>多端共享</span><span>记忆关联</span><span>数据匿名</span><span>更懂你</span></div>
+            <div class="hp__box hp__box--devs"><span class="hp__devs"><svg class="i"><use href="/assets/icons.svg?v=59#smartphone"/></svg><svg class="i"><use href="/assets/icons.svg?v=59#laptop"/></svg><svg class="i"><use href="/assets/icons.svg?v=59#car"/></svg><svg class="i"><use href="/assets/icons.svg?v=59#watch"/></svg></span><b>多端设备</b><small>手机 | PC | 车机 | 手表</small></div>
           </div>
-          <ul class="upg__pts">
-            <li>数据加密一次，匿名存入 HPIS</li>
-            <li>TEE 内只解密命中的几条</li>
-            <li>四台设备的数据一起用</li>
+        </div>
+        <div class="hp__notes">
+          <h3><svg class="i"><use href="/assets/icons.svg?v=59#check-circle"/></svg>优势：持续记忆 · 匿名密存 · 多端协同 · 隐私可控 · 更智能</h3>
+          <ul class="hp__ok">
+            <li><b>连续记忆</b>：上下文关联，连续对话</li>
+            <li><b>数据匿名</b>：隐去身份，保护隐私</li>
+            <li><b>密态存储</b>：全程密文，云端看不到内容</li>
+            <li><b>多端共享</b>：端云协同，数据互通</li>
           </ul>
         </div>
-      </div>
-      <div class="upg__gain">
-        <div class="upg__val"><svg class="i"><use href="/assets/icons.svg?v=58#cloud-upload"/></svg><b>只传一次</b><span>每次提问 275&nbsp;MB&nbsp;→&nbsp;3.9&nbsp;KB</span></div>
-        <div class="upg__val"><svg class="i"><use href="/assets/icons.svg?v=58#layers"/></svg><b>1 → 4 台设备</b><span>手机、PC、车机、手表</span></div>
-        <div class="upg__val"><svg class="i"><use href="/assets/icons.svg?v=58#key"/></svg><b>云端只存密文</b><span>密钥留在用户设备上</span></div>
-      </div>
+      </section>
+      <p class="hp__foot">HPIC 2.0：端云等同 · 多端共享 · 记忆关联 · 数据匿名 · 密态算存 · 隐私可控</p>
     </figure>
     <aside class="cert" title="2026年6月1日，HarmonyOS 个人智能计算系统（HPIC）通过中国信息通信研究院泰尔实验室权威认证（证书编号 CTTL-XXFF-2026-0242），端云协同场景下的人工智能隐私安全能力达到增强级认证标准，成为该认证体系下首个在端云协同隐私安全获此评级的系统">
       <svg class="cert__seal" viewBox="0 0 120 120" aria-hidden="true">
@@ -124,10 +123,10 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
     <button role="tab" data-tab="bench">性能对比</button>
   </nav>
   <div class="controls">
-    <div class="select" id="model-select"><svg class="i"><use href="/assets/icons.svg?v=58#cpu"/></svg><select id="model"></select></div>
-    <button class="chip-btn" id="net-btn" title="统一网络条件"><svg class="i"><use href="/assets/icons.svg?v=58#signal"/></svg><span id="net-label">端云 200 Mbps · 云云 10 Gbps</span></button>
+    <div class="select" id="model-select"><svg class="i"><use href="/assets/icons.svg?v=59#cpu"/></svg><select id="model"></select></div>
+    <button class="chip-btn" id="net-btn" title="统一网络条件"><svg class="i"><use href="/assets/icons.svg?v=59#signal"/></svg><span id="net-label">端云 200 Mbps · 云云 10 Gbps</span></button>
     <button class="chip-btn rec-btn" id="rec-btn" title="把演示过程录成视频"><i class="rec-dot"></i><span id="rec-label">录制视频</span></button>
-    <button class="icon-btn theme-btn" id="theme-btn" type="button" title="切换到浅色" aria-label="切换到浅色"><svg class="i i-sun"><use href="/assets/icons.svg?v=58#sun"/></svg><svg class="i i-moon"><use href="/assets/icons.svg?v=58#moon"/></svg></button>
+    <button class="icon-btn theme-btn" id="theme-btn" type="button" title="切换到浅色" aria-label="切换到浅色"><svg class="i i-sun"><use href="/assets/icons.svg?v=59#sun"/></svg><svg class="i i-moon"><use href="/assets/icons.svg?v=59#moon"/></svg></button>
     <span class="status" id="status"><i></i><span>连接中</span></span>
   </div>
 </header>
@@ -155,18 +154,18 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
     <div class="ask__row">
       <div class="modes" id="modes" role="tablist" aria-label="演示模式" hidden><button type="button" role="tab" data-mode="single" class="active">单端问答</button><button type="button" role="tab" data-mode="multi">多端协同</button></div>
       <div class="ask__field">
-        <svg class="i ask__icon"><use href="/assets/icons.svg?v=58#sparkles"/></svg>
+        <svg class="i ask__icon"><use href="/assets/icons.svg?v=59#sparkles"/></svg>
         <input id="question" autocomplete="off" spellcheck="false" placeholder="向你的私人邮箱提问…">
       </div>
-      <button class="btn btn--primary btn--lg" id="run"><svg class="i"><use href="/assets/icons.svg?v=58#play"/></svg><span>开始对比</span></button>
-      <button class="btn btn--stop btn--lg" id="stop" type="button" hidden><svg class="i"><use href="/assets/icons.svg?v=58#square"/></svg><span>停止</span></button>
-      <button class="btn btn--ctx btn--lg" id="ctxshow-btn" type="button" disabled title="提问后，可以看两边这次的传输上下文"><svg class="i"><use href="/assets/icons.svg?v=58#signal"/></svg><span>传输上下文</span></button>
+      <button class="btn btn--primary btn--lg" id="run"><svg class="i"><use href="/assets/icons.svg?v=59#play"/></svg><span>开始对比</span></button>
+      <button class="btn btn--stop btn--lg" id="stop" type="button" hidden><svg class="i"><use href="/assets/icons.svg?v=59#square"/></svg><span>停止</span></button>
+      <button class="btn btn--ctx btn--lg" id="ctxshow-btn" type="button" disabled title="提问后，可以看两边这次的传输上下文"><svg class="i"><use href="/assets/icons.svg?v=59#signal"/></svg><span>传输上下文</span></button>
     </div>
     <div class="ask__row ask__meta">
       <div class="presets" id="presets"></div>
     </div>
     <div class="device" id="device">
-      <span class="device__tag"><svg class="i"><use href="/assets/icons.svg?v=58#smartphone"/></svg>终端本地完成</span>
+      <span class="device__tag"><svg class="i"><use href="/assets/icons.svg?v=59#smartphone"/></svg>终端本地完成</span>
       <div class="device__chips" id="device-chips"><span class="device__idle">提问后，终端在本地生成查询向量和 HMAC 检索令牌，把目标向量密封给 HPIS。密钥不离开终端。</span></div>
       <div class="mailbox-meta" id="mailbox-meta"></div>
     </div>
@@ -175,7 +174,7 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
   <div class="lanes" id="lanes"></div>
 
   <div class="verdict card" id="verdict" hidden>
-    <div class="verdict__title"><svg class="i"><use href="/assets/icons.svg?v=58#award"/></svg><span id="verdict-title">本次提问 · HPIC 2.0 对比 HPIC 1.0</span><button class="verdict__close" id="verdict-close">收起</button></div>
+    <div class="verdict__title"><svg class="i"><use href="/assets/icons.svg?v=59#award"/></svg><span id="verdict-title">本次提问 · HPIC 2.0 对比 HPIC 1.0</span><button class="verdict__close" id="verdict-close">收起</button></div>
     <div class="verdict__grid" id="verdict-grid"></div>
   </div>
 </section>
@@ -201,7 +200,7 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
   </div>
   <div class="prov card" id="prov"></div>
   <div class="spy card">
-    <svg class="i"><use href="/assets/icons.svg?v=58#search"/></svg>
+    <svg class="i"><use href="/assets/icons.svg?v=59#search"/></svg>
     <span>两侧同时检索：</span>
     <input id="spy-q" value="体检报告">
     <button class="btn btn--ghost" id="spy-go">检索</button>
@@ -209,12 +208,12 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
   </div>
   <div class="views">
     <div class="view card view--plain">
-      <div class="view__head"><span class="badge badge--local"><svg class="i"><use href="/assets/icons.svg?v=58#smartphone"/></svg>本人设备 · 原始数据</span><h3>终端本地数据</h3><span class="muted" id="plain-count"></span></div>
+      <div class="view__head"><span class="badge badge--local"><svg class="i"><use href="/assets/icons.svg?v=59#smartphone"/></svg>本人设备 · 原始数据</span><h3>终端本地数据</h3><span class="muted" id="plain-count"></span></div>
       <div class="vbar vbar--plain" id="plain-bar"><span class="vbar__idle">你的设备上的原始数据</span></div>
       <div class="table" id="plain-rows"></div>
     </div>
     <div class="view card view--hpis">
-      <div class="view__head"><span class="badge badge--safe"><svg class="i"><use href="/assets/icons.svg?v=58#eye-off"/></svg>匿名 · 密文</span><h3>HPIS 安全存储平台（云端）</h3><span class="muted" id="hpis-count"></span></div>
+      <div class="view__head"><span class="badge badge--safe"><svg class="i"><use href="/assets/icons.svg?v=59#eye-off"/></svg>匿名 · 密文</span><h3>HPIS 安全存储平台（云端）</h3><span class="muted" id="hpis-count"></span></div>
       <div class="vbar vbar--hpis" id="hpis-bar"></div>
       <div class="table mono" id="hpis-rows"></div>
     </div>
@@ -237,7 +236,7 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
       <button class="active" data-view="plain">原文</button>
       <button data-view="cipher">HPIS 中的样子</button>
     </div>
-    <button class="icon-btn" id="drawer-close" aria-label="关闭"><svg class="i"><use href="/assets/icons.svg?v=58#x"/></svg></button>
+    <button class="icon-btn" id="drawer-close" aria-label="关闭"><svg class="i"><use href="/assets/icons.svg?v=59#x"/></svg></button>
   </div>
   <div class="drawer__body" id="drawer-body"></div>
 </aside>
@@ -248,8 +247,8 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
   <section class="cshow__stage" role="dialog" aria-modal="true" aria-labelledby="cshow-title" tabindex="-1">
     <header class="cshow__head">
       <div class="cshow__titles"><h3 id="cshow-title">一次提问的传输上下文</h3><p class="cshow__q" id="cshow-q"></p></div>
-      <button class="chip-btn" id="cshow-replay" type="button"><svg class="i"><use href="/assets/icons.svg?v=58#refresh"/></svg><span>重播</span></button>
-      <button class="icon-btn" id="cshow-close" type="button" aria-label="关闭"><svg class="i"><use href="/assets/icons.svg?v=58#x"/></svg></button>
+      <button class="chip-btn" id="cshow-replay" type="button"><svg class="i"><use href="/assets/icons.svg?v=59#refresh"/></svg><span>重播</span></button>
+      <button class="icon-btn" id="cshow-close" type="button" aria-label="关闭"><svg class="i"><use href="/assets/icons.svg?v=59#x"/></svg></button>
     </header>
     <div class="cshow__body" id="cshow-body"></div>
   </section>
@@ -268,6 +267,6 @@ try { var t = new URLSearchParams(location.search).get("theme") || localStorage.
 <div class="countdown" id="countdown" hidden><div><b id="countdown-n">3</b><span>即将开始录制</span></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script type="module" src="/app.js?v=58"></script>
+<script type="module" src="/app.js?v=59"></script>
 </body>
 </html>

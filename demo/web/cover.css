@@ -1,96 +1,97 @@
-/* ============================================================ cover picture: from HPIC 1.0 to HPIC 2.0 */
-/* In place of the lock orb: HPIC 1.0 above HPIC 2.0, each a small drawing (the cloud on top, the device(s) below,
-   what one question sends in between) beside three lines, the two joined by the upgrade arrow; underneath, what the
-   move is worth. Both drawings share one geometry, so what changes sits right above its replacement. Sizes are in
-   em so the picture scales as one piece; colours are the lanes' (HPIC 1.0 orange, HPIC 2.0 teal) from the theme
-   tokens, so it follows dark and light. */
+/* ============================================================ cover picture: HPIC 1.0 → HPIC 2.0 */
+/* In the layout of the team's slide 「云助端：从「只算不存」到「能算能存」」: a title, then one band per generation
+   (name, a cloud ↔ device drawing with four words on the link, and on the right its limits or its strengths),
+   the upgrade pill between them and one line under them. Sizes are in em so the picture scales as one piece;
+   colours come from the theme tokens (HPIC 1.0 orange, HPIC 2.0 teal), so it follows dark and light. */
 
-.cover__visual.upg { justify-self: stretch; width: 100%; margin: 0; display: grid; justify-items: center; gap: .75em; font-size: clamp(13px, .73vw + 5px, 20px); container-type: inline-size; }
-.upg__pair, .upg__gain { width: min(100%, 40em); }
-.upg__pair { display: flex; flex-direction: column; }
+/* a little more room for the picture than the old orb had */
+.cover { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); column-gap: 2.5vw; }
 
-/* a card: the name across the top, the drawing on the left, the three lines on the right */
-.upg__card { --c: var(--plain); --lg: var(--grad-plain); --tint: var(--plain-tint); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-areas: "head head" "map pts"; column-gap: 1.3em; row-gap: .75em; min-width: 0; padding: .85em 1em .95em; border-radius: 1.1em; border: 1px solid color-mix(in srgb, var(--c) 32%, var(--line)); background: linear-gradient(180deg, var(--tint), transparent 6.5em), var(--card-bg); box-shadow: var(--shadow); }
-.upg__card--v2 { --c: var(--v2); --lg: var(--grad); --tint: var(--v2-tint); border-color: color-mix(in srgb, var(--c) 55%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 14%, transparent), 0 1.6em 3em -1.8em color-mix(in srgb, var(--c) 75%, transparent), var(--shadow); }
-.upg__head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; min-width: 0; }
-.upg__tag { padding: .14em .62em; border-radius: .5em; font: 800 .92em/1.3 var(--num); letter-spacing: .02em; color: var(--on-accent); background: var(--lg); box-shadow: 0 .45em 1em -.6em var(--c); white-space: nowrap; }
-.upg__name { font-size: .84em; font-weight: 760; line-height: 1.35; color: var(--text); }
+.cover__visual.hp { justify-self: stretch; width: min(100%, 50em); margin: 0 auto; display: grid; gap: .7em; padding: 1.1em 1.2em 1em;
+  font-size: clamp(13px, .8vw + 3.5px, 20px); container-type: inline-size; border-radius: 1.2em; border: 1px solid var(--line-2);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--v2b) 7%, transparent), transparent 9em), var(--card-bg); box-shadow: var(--shadow-lg); }
 
-/* the drawing */
-.upg__map { --top: 2.8em; --len: 3.5em; --bot: 2.45em; --w: 42%; --x: calc(var(--w) / 2); grid-area: map; position: relative; height: calc(var(--top) + var(--len) + var(--bot)); }
-.upg__node { position: absolute; top: 0; width: var(--w); height: var(--top); display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; column-gap: .45em; padding: 0 .6em; border-radius: .75em; border: 1px solid color-mix(in srgb, var(--c) 50%, var(--line-2)); background: var(--answer-bg); box-shadow: 0 .6em 1.3em -1em var(--c); }
-.upg__node--l { left: 0; }
-.upg__node--r { right: 0; }
-.upg__node > .i { grid-row: 1 / 3; align-self: center; width: 1.3em; height: 1.3em; color: var(--c); }
-.upg__node b { font: 800 .82em/1.25 var(--num); color: var(--text); white-space: nowrap; }
-.upg__node small { font-size: .68em; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* HPIC 1.0 keeps nothing: an empty, dashed place where HPIC 2.0 has HPIS */
-.upg__node--none { grid-template-columns: minmax(0, 1fr); place-items: center; border: 1.5px dashed var(--line-2); background: none; box-shadow: none; }
-.upg__node--none small { font-size: .74em; font-weight: 700; }
-/* HPIC 2.0 searches HPIS on ciphertext: a two-way link between them */
-.upg__link { position: absolute; top: 0; left: var(--w); right: var(--w); height: var(--top); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; padding: 0 .2em; }
-.upg__link b { font-size: .66em; font-weight: 780; line-height: 1; color: var(--c); white-space: nowrap; }
-.upg__link i { position: relative; align-self: stretch; height: 2px; background: linear-gradient(90deg, transparent, var(--c) 30% 70%, transparent) -100% 0 / 50% 100% no-repeat, color-mix(in srgb, var(--c) 38%, var(--line-2)); animation: upg-search 3s linear infinite; }
-/* once the request reaches HPIC 2.0 (upg-pkt, same 3 s cycle), a glint goes over to HPIS and back */
-@keyframes upg-search { 0%, 62% { background-position: -100% 0, 0 0; } 78% { background-position: 200% 0, 0 0; } 80% { background-position: 200% 0, 0 0; } 96%, 100% { background-position: -100% 0, 0 0; } }
-.upg__link i::before, .upg__link i::after { content: ""; position: absolute; top: 50%; width: .34em; height: .34em; border: solid color-mix(in srgb, var(--c) 80%, var(--line-2)); border-width: 2px 2px 0 0; }
-.upg__link i::before { left: 0; transform: translateY(-50%) rotate(-135deg); }
-.upg__link i::after { right: 0; transform: translateY(-50%) rotate(45deg); }
+/* title */
+.hp__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; row-gap: .45em; }
+.hp__badge { grid-column: 1; padding: .3em .7em; border-radius: .45em; font-size: .74em; font-weight: 800; letter-spacing: .04em; white-space: nowrap; color: #fff; background: var(--v2b); box-shadow: 0 .5em 1.2em -.6em var(--v2b); }
+.hp__title { grid-column: 2; margin: 0 .4em; text-align: center; font-size: 1.34em; font-weight: 850; line-height: 1.25; letter-spacing: .01em; color: var(--text); }
+.hp__head::after { content: ""; grid-column: 3; width: 5.4em; } /* keeps the title centred over the picture */
+.hp__sub { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .15em .5em; font-size: .82em; font-weight: 650; color: var(--ink-soft); }
+.hp__sub u { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--v2) 60%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: .3em; }
+.hp__sub i { font-style: normal; color: var(--muted); }
 
-.upg__pipe, .upg__req, .upg__store, .upg__amt, .upg__once { position: absolute; top: var(--top); bottom: var(--bot); }
-/* HPIC 1.0: a thick pipe that keeps flowing, all the data again for every question */
-.upg__pipe { left: var(--x); width: 1.1em; margin-left: -.55em; background: repeating-linear-gradient(0deg, var(--c) 0 .5em, color-mix(in srgb, var(--c) 45%, transparent) .5em .75em, transparent .75em 1.05em) 0 0 / 100% 1.05em, color-mix(in srgb, var(--c) 16%, var(--track)); box-shadow: 0 0 1.1em -.3em var(--c); animation: upg-pipe 1.5s linear infinite; }
-@keyframes upg-pipe { to { background-position: 0 -1.05em; } }
-/* HPIC 2.0: a thin line and one small sealed request travelling up it */
-.upg__req { left: var(--x); width: 2px; margin-left: -1px; background: color-mix(in srgb, var(--c) 60%, var(--line-2)); }
-.upg__req i { position: absolute; left: 50%; bottom: 0; width: .6em; height: .6em; margin: 0 0 -.3em -.3em; border-radius: 50%; background: var(--c); box-shadow: 0 0 .8em var(--c); opacity: 0; animation: upg-pkt 3s cubic-bezier(.5, 0, .5, 1) infinite; }
-@keyframes upg-pkt { 0% { transform: none; opacity: 0; } 12% { opacity: 1; } 62% { transform: translateY(calc(-1 * var(--len))); opacity: 1; } 74%, 100% { transform: translateY(calc(-1 * var(--len))); opacity: 0; } }
-/* the data, stored once: a dashed line from the devices up to HPIS */
-.upg__store { left: calc(100% - var(--x)); width: 0; margin-left: -1px; border-left: 2px dashed color-mix(in srgb, var(--c) 65%, transparent); }
-.upg__amt, .upg__once { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
-.upg__amt { left: calc(var(--x) + 1.05em); }
-.upg__amt b { font: 820 1.36em/1.1 var(--num); letter-spacing: -.01em; color: var(--c); }
-.upg__amt small, .upg__once small { margin-top: .25em; font-size: .68em; font-weight: 650; line-height: 1.2; color: var(--muted); }
-.upg__once { right: calc(var(--x) + .7em); align-items: flex-end; }
-.upg__once b { font-size: .76em; font-weight: 780; line-height: 1.2; color: var(--c); }
-/* the device(s): HPIC 1.0 one, HPIC 2.0 all four */
-.upg__tray { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bot); display: flex; align-items: center; justify-content: space-around; padding: 0 .3em; border-radius: .75em; border: 1px solid color-mix(in srgb, var(--c) 30%, var(--line)); background: color-mix(in srgb, var(--c) 7%, var(--well)); }
-.upg__tray--one { right: auto; width: var(--w); justify-content: center; }
-.upg__dev { display: inline-flex; align-items: center; gap: .25em; font-size: .74em; font-weight: 720; color: var(--ink-soft); white-space: nowrap; }
-.upg__dev .i { width: 1.4em; height: 1.4em; color: var(--c); }
+/* a band: the name and drawing on the left, limits or strengths on the right */
+.hp__band { --c: var(--plain); --tint: var(--plain-tint); display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); align-items: center; column-gap: 1em; padding: .75em .95em .8em;
+  border-radius: 1em; border: 1.5px solid color-mix(in srgb, var(--c) 70%, transparent); background: linear-gradient(100deg, var(--tint), transparent 70%), var(--answer-bg); }
+.hp__band--v2 { --c: var(--v2); --tint: var(--v2-tint); box-shadow: 0 1.4em 3em -2em color-mix(in srgb, var(--c) 80%, transparent); }
+.hp__main { display: grid; gap: .65em; min-width: 0; }
+.hp__line { display: flex; flex-wrap: wrap; align-items: center; gap: .35em .5em; min-width: 0; }
+.hp__tag { flex: none; padding: .16em .55em; border-radius: .4em; font: 800 .82em/1.3 var(--num); color: var(--on-accent); background: var(--c); }
+.hp__line b { font-size: .88em; font-weight: 800; color: var(--text); white-space: nowrap; }
+.hp__stamp { flex: none; margin-left: auto; padding: .16em .5em; border-radius: .35em; border: 1.5px solid var(--c); font-size: .78em; font-weight: 850; letter-spacing: .06em; color: var(--c); white-space: nowrap; }
 
-/* three lines per card, in the same order on both: upload, processing, devices */
-.upg__pts { grid-area: pts; align-self: center; margin: 0; padding: 0; list-style: none; display: grid; gap: .55em; }
-.upg__pts li { position: relative; padding-left: .95em; font-size: .86em; line-height: 1.45; color: var(--ink-soft); word-break: keep-all; text-wrap: balance; } /* a line breaks at its comma, not inside a word */
-.upg__pts li::before { content: ""; position: absolute; left: .1em; top: .56em; width: .38em; height: .38em; border-radius: 50%; background: var(--c); }
+/* the drawing: cloud box, the link with its four words, device box */
+/* both boxes take the full height of the row, so the link meets their straight sides, never a rounded corner */
+.hp__map { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.4em, .62fr) minmax(0, 1.12fr); align-items: stretch; }
+.hp__box { display: grid; justify-items: center; align-content: center; gap: .3em; padding: .5em .45em .55em; border-radius: .75em; border: 1.5px solid color-mix(in srgb, var(--c) 55%, var(--line-2)); background: color-mix(in srgb, var(--c) 6%, var(--well)); min-width: 0; }
+.hp__name { display: inline-flex; align-items: center; gap: .3em; font-size: .86em; font-weight: 800; color: var(--text); }
+.hp__name .i { width: 1.15em; height: 1.15em; color: var(--c); }
+.hp__chip { padding: .16em .5em; border-radius: .35em; border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); font-size: .7em; font-weight: 750; white-space: nowrap; color: var(--ink-soft); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.hp__join { width: 1.5px; height: .45em; margin: -.15em 0; background: color-mix(in srgb, var(--c) 70%, transparent); }
+.hp__box small { font-size: .66em; line-height: 1.3; text-align: center; white-space: nowrap; color: var(--muted); }
+.hp__box--devs small { font-size: .6em; letter-spacing: -.01em; }
+.hp__box--devs b { font-size: .82em; font-weight: 800; color: var(--text); }
+.hp__devs { display: flex; gap: .45em; }
+.hp__devs .i { width: 1.15em; height: 1.15em; color: var(--c); }
+/* the link: the four words stacked above a line from box to box */
+.hp__wire { position: relative; display: grid; justify-items: center; align-content: end; gap: .08em; padding: .3em .3em 1.45em; }
+.hp__wire span { font-size: .72em; font-weight: 800; line-height: 1.3; letter-spacing: .04em; color: var(--c); white-space: nowrap; }
+.hp__wire::after { content: ""; position: absolute; left: 0; right: 0; bottom: 1em; height: 2px; background: color-mix(in srgb, var(--c) 75%, transparent); } /* box edge to box edge, under the words */
+.hp__band--v2 .hp__wire::after { background: linear-gradient(90deg, transparent, #fff 45% 55%, transparent) -60% 0 / 40% 100% no-repeat, color-mix(in srgb, var(--c) 80%, transparent); animation: hp-flow 2.8s linear infinite; }
+@keyframes hp-flow { to { background-position: 160% 0, 0 0; } }
 
-/* the upgrade arrow: a pill over the seam between the two cards */
-.upg__step { position: relative; z-index: 2; align-self: center; display: inline-flex; align-items: center; gap: .3em; margin: -.5em 0; padding: .32em .9em .32em .6em; border-radius: 999px; font-size: .8em; font-weight: 800; letter-spacing: .16em; line-height: 1.2; color: var(--on-accent); background: linear-gradient(100deg, var(--plain), var(--v2) 75%); box-shadow: 0 .5em 1.2em -.45em color-mix(in srgb, var(--v2) 80%, transparent); white-space: nowrap; }
-.upg__step::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 0 color-mix(in srgb, var(--v2) 55%, transparent); animation: upg-ring 3.2s ease-out infinite; }
-.upg__step .i { width: 1.15em; height: 1.15em; rotate: 90deg; animation: upg-nudge 3.2s ease-in-out infinite; }
-@keyframes upg-nudge { 0%, 50%, 100% { transform: none; } 25% { transform: translateX(.18em); } }
-@keyframes upg-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--v2) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 .7em color-mix(in srgb, var(--v2) 0%, transparent); } }
+/* limits / strengths */
+.hp__notes { align-self: stretch; display: grid; align-content: center; gap: .45em; min-width: 0; padding-left: 1em; border-left: 1.5px solid color-mix(in srgb, var(--c) 40%, transparent); }
+.hp__notes h3 { margin: 0; display: flex; align-items: flex-start; gap: .35em; font-size: .84em; font-weight: 850; line-height: 1.4; color: var(--c); word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+.hp__notes h3 .i { flex: none; width: 1.2em; height: 1.2em; margin-top: .05em; }
+.hp__notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .25em; }
+.hp__notes li { position: relative; padding-left: 1em; font-size: .8em; line-height: 1.45; color: var(--ink-soft); word-break: keep-all; overflow-wrap: anywhere; }
+.hp__notes li::before { content: "-"; position: absolute; left: .15em; font-weight: 800; color: var(--c); }
+.hp__ok li::before { content: "✓"; left: 0; }
+.hp__ok li b { font-weight: 800; color: var(--text); }
 
-/* what the move is worth */
-.upg__gain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 1em; border: 1px solid color-mix(in srgb, var(--v2) 28%, var(--line)); background: linear-gradient(100deg, color-mix(in srgb, var(--v2) 10%, transparent), color-mix(in srgb, var(--v2b) 6%, transparent)), var(--card-bg); box-shadow: var(--shadow); }
-.upg__val { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: .45em; row-gap: .25em; min-width: 0; padding: .7em .9em .75em; }
-.upg__val + .upg__val { border-left: 1px solid var(--line); }
-.upg__val > .i { width: 1.3em; height: 1.3em; color: var(--v2); }
-.upg__val b { justify-self: start; font-size: 1.04em; font-weight: 820; line-height: 1.25; white-space: nowrap; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.upg__val span { grid-column: 1 / -1; font-size: .72em; line-height: 1.35; color: var(--muted); }
+/* the upgrade between the bands */
+.hp__up { position: relative; display: flex; justify-content: center; align-items: center; gap: .6em; margin: -.2em 0; }
+.hp__up i { width: 2px; height: 1.5em; background: linear-gradient(var(--plain), var(--v2)); position: relative; }
+.hp__up i::after { content: ""; position: absolute; left: 50%; bottom: -.1em; width: .5em; height: .5em; border: solid var(--v2); border-width: 0 2px 2px 0; transform: translate(-50%, 0) rotate(45deg); }
+.hp__up span { padding: .3em .9em; border-radius: .5em; font-size: .8em; font-weight: 850; letter-spacing: .06em; color: var(--on-accent); background: var(--v2); box-shadow: 0 .5em 1.2em -.5em var(--v2); white-space: nowrap; animation: hp-pulse 3.2s ease-in-out infinite; }
+@keyframes hp-pulse { 0%, 100% { box-shadow: 0 .5em 1.2em -.5em var(--v2); } 50% { box-shadow: 0 .5em 1.6em -.2em var(--v2); } }
 
-/* narrow (phones): each drawing above its lines, the values one under another */
-@container (max-width: 430px) {
-  .upg__card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "pts"; }
-  .upg__pts { gap: .3em; }
-  .upg__gain { grid-template-columns: minmax(0, 1fr); }
-  .upg__val + .upg__val { border-left: 0; border-top: 1px solid var(--line); }
+/* the line under it all */
+.hp__foot { margin: .1em 0 0; text-align: center; font-size: .84em; font-weight: 850; letter-spacing: .03em; color: var(--seal-text); }
+
+/* narrow (phones): the drawing above its notes */
+@container (max-width: 480px) {
+  .hp__band { grid-template-columns: minmax(0, 1fr); row-gap: .7em; }
+  .hp__notes { padding-left: 0; padding-top: .6em; border-left: 0; border-top: 1.5px solid color-mix(in srgb, var(--c) 40%, transparent); }
+  .hp__head { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .hp__head::after { display: none; }
+  .hp__badge, .hp__title { grid-column: 1; }
 }
 /* the cover in one column (styles.css hides the old picture there): the picture follows the text */
 @media (max-width: 1180px) {
-  .cover__visual.upg { display: grid; justify-items: start; }
+  .cover { grid-template-columns: minmax(0, 1fr); }
+  .cover__visual.hp { display: grid; margin: 0; }
+}
+/* short screens (768 or 720 lines): the picture and the certificate must both fit above the footer */
+@media (max-height: 820px) and (min-width: 1181px) {
+  .cover__visual.hp { gap: .45em; padding: .7em .9em .65em; }
+  .hp__sub, .hp__foot { display: none; }
+  .hp__band { padding: .5em .8em .55em; }
+  .hp__main { gap: .4em; }
+  .hp__notes { gap: .3em; }
+  .hp__notes li { line-height: 1.35; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .upg__pipe, .upg__req i, .upg__link i, .upg__step::after, .upg__step .i { animation: none !important; }
-  .upg__req i { opacity: 1; transform: translateY(calc(-.5 * var(--len))); }
+  .hp__band--v2 .hp__wire::after, .hp__up span { animation: none !important; }
 }
